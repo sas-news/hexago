@@ -1438,7 +1438,10 @@
     // groups (+ multiplayer leader weighting); legacy keeps the v2.0.0 ordering.
     function orderRootMoves(moves, turn, allowPass, passEnds, passGate) {
       var scored = [], mi, mv, sc, j, je, v, own, opp, save, eye, owner, dd, dOwn;
-      var opening = stoneCountRoot <= Math.max(6, (n * 0.22) | 0);
+      // 序盤の判定に手数の上限も設ける。石の数だけで判定すると、大盤面
+      // (25路=469点)では100手を超えても「序盤」扱いになり、序盤向けの
+      // 加点が長く効きすぎる。
+      var opening = stoneCountRoot <= Math.max(6, (n * 0.22) | 0) && stoneCountRoot <= 40;
       var endgame = emptyRoot <= n * 0.55;
       var inv;
       // Compute exact hex distance to nearest own stone for opening coherence

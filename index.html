@@ -179,6 +179,20 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
   box-shadow:0 0 0 2px var(--card);
 }
 #modeBadge .seat-pill:disabled{cursor:not-allowed;opacity:.35;transform:none}
+
+/* ===== ステータス欄: 狭い画面で潰れないようにする =====
+   360px 幅などでは「手番:黒 (1P)」とモードバッジが押し合って
+   文字が縦に折れてしまうため、両方に折り返し禁止を指定する。 */
+#statusCard .flex.items-center.justify-between.font-medium{flex-wrap:wrap;gap:.25rem .5rem}
+#turnInd,#modeBadge{white-space:nowrap}
+#modeBadge.mode-seats{flex-wrap:nowrap}
+
+/* 石数の行: 狭い画面では「コミ: なし」が石数に重ならないよう折り返す。
+   広い画面では従来どおり右端に並べる。 */
+#statusCard .flex.items-center.justify-between.text-xs{flex-wrap:wrap;gap:.25rem .75rem}
+@media (max-width:430px){
+  #statusCard .flex-1.min-w-0{flex:1 1 100%}
+}
 </style>
 </head>
 <body class="min-h-screen flex flex-col items-center justify-between p-3 sm:p-6 select-none">
@@ -2079,7 +2093,10 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
     // groups (+ multiplayer leader weighting); legacy keeps the v2.0.0 ordering.
     function orderRootMoves(moves, turn, allowPass, passEnds, passGate) {
       var scored = [], mi, mv, sc, j, je, v, own, opp, save, eye, owner, dd, dOwn;
-      var opening = stoneCountRoot <= Math.max(6, (n * 0.22) | 0);
+      // 序盤の判定に手数の上限も設ける。石の数だけで判定すると、大盤面
+      // (25路=469点)では100手を超えても「序盤」扱いになり、序盤向けの
+      // 加点が長く効きすぎる。
+      var opening = stoneCountRoot <= Math.max(6, (n * 0.22) | 0) && stoneCountRoot <= 40;
       var endgame = emptyRoot <= n * 0.55;
       var inv;
       // Compute exact hex distance to nearest own stone for opening coherence
@@ -5438,7 +5455,7 @@ function updateUI() {
   const t = G.turn;
   $('turnInd').innerHTML = `${dotHtml(t)}${playerDisplayName(t)} (${t}P)${aiSeatOf(t) ? ' AI' : ''}${mode === 'online' && t === myRole ? ' ★あなた' : ''}`;
   const countForGrid = G.playerCount || 3;
-  $('dmg').style.gridTemplateColumns = `repeat(${Math.ceil(countForGrid / 2)}, minmax(0, 1fr))`;
+  $('dmg').style.gridTemplateColumns = `repeat(${countForGrid}, minmax(0, 1fr))`;
   $('dmg').innerHTML = Array.from({length:countForGrid},(_,i)=>i+1).map(p => `<span class="min-w-0 whitespace-nowrap text-[11px] sm:text-xs">${dotHtml(p)}${playerDisplayName(p)} <strong>${G.board.filter(v => v === p).length}</strong>${G.out[p] ? '(投)' : ''}</span>`).join('');
   renderModeBadge();
   if (mode === 'online' && !isHost) $('aiOv').classList.toggle('hidden', !(aiSeatOf(G.turn) && !G.over && G.phase === 'playing'));

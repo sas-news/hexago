@@ -154,3 +154,17 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
   box-shadow:0 0 0 2px var(--card);
 }
 #modeBadge .seat-pill:disabled{cursor:not-allowed;opacity:.35;transform:none}
+
+/* ===== ステータス欄: 狭い画面で潰れないようにする =====
+   360px 幅などでは「手番:黒 (1P)」とモードバッジが押し合って
+   文字が縦に折れてしまうため、両方に折り返し禁止を指定する。 */
+#statusCard .flex.items-center.justify-between.font-medium{flex-wrap:wrap;gap:.25rem .5rem}
+#turnInd,#modeBadge{white-space:nowrap}
+#modeBadge.mode-seats{flex-wrap:nowrap}
+
+/* 石数の行: 狭い画面では「コミ: なし」が石数に重ならないよう折り返す。
+   広い画面では従来どおり右端に並べる。 */
+#statusCard .flex.items-center.justify-between.text-xs{flex-wrap:wrap;gap:.25rem .75rem}
+@media (max-width:430px){
+  #statusCard .flex-1.min-w-0{flex:1 1 100%}
+}
