@@ -193,6 +193,15 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
 @media (max-width:430px){
   #statusCard .flex-1.min-w-0{flex:1 1 100%}
 }
+
+/* ===== 現在の石数: 色名が長いテーマでも崩れないようにする =====
+   ダークモードの「マゼンタ」「イエロー」などは6人横並びだと列幅に収まらず、
+   隣の席と重なって読めなくなる。名前だけを縮小し、点と数字は残す。 */
+/* 点と数字は縮めず、名前だけを縮めて収める */
+#dmg .dmg-item{display:flex;align-items:center;gap:.15rem;overflow:hidden;white-space:nowrap}
+#dmg .dmg-item .dot{flex:0 0 auto}
+#dmg .dmg-item strong{flex:0 0 auto}
+#dmg .dmg-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
 </style>
 </head>
 <body class="min-h-screen flex flex-col items-center justify-between p-3 sm:p-6 select-none">
@@ -217,7 +226,7 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
       <div id="modeBadge" class="text-xs px-2.5 py-1 rounded-full font-semibold border opacity-80"></div>
     </div>
     <div class="flex items-center justify-between text-xs sm:text-sm pt-1 border-t border-current/10">
-      <div class="flex-1 min-w-0 flex flex-col gap-1"><span class="opacity-70">現在の石数:</span><span id="dmg" class="grid gap-x-3 gap-y-1 min-w-0"></span></div>
+      <div class="flex-1 min-w-0 flex flex-col gap-1"><span class="opacity-70">現在の石数:</span><span id="dmg" class="grid gap-x-2 gap-y-1 min-w-0"></span></div>
       <div class="flex items-center gap-1.5"><span class="opacity-70">コミ:</span><span class="font-bold">なし</span></div>
     </div>
   </div>
@@ -5455,8 +5464,18 @@ function updateUI() {
   const t = G.turn;
   $('turnInd').innerHTML = `${dotHtml(t)}${playerDisplayName(t)} (${t}P)${aiSeatOf(t) ? ' AI' : ''}${mode === 'online' && t === myRole ? ' ★あなた' : ''}`;
   const countForGrid = G.playerCount || 3;
-  $('dmg').style.gridTemplateColumns = `repeat(${countForGrid}, minmax(0, 1fr))`;
-  $('dmg').innerHTML = Array.from({length:countForGrid},(_,i)=>i+1).map(p => `<span class="min-w-0 whitespace-nowrap text-[11px] sm:text-xs">${dotHtml(p)}${playerDisplayName(p)} <strong>${G.board.filter(v => v === p).length}</strong>${G.out[p] ? '(投)' : ''}</span>`).join('');
+  const dmgEl = $('dmg');
+  dmgEl.innerHTML = Array.from({length:countForGrid},(_,i)=>i+1).map(p => `<span class="dmg-item min-w-0 flex items-center text-[11px] sm:text-xs">${dotHtml(p)}<span class="dmg-name">${playerDisplayName(p)}</span>&nbsp;<strong>${G.board.filter(v => v === p).length}</strong>${G.out[p] ? '(投)' : ''}</span>`).join('');
+  dmgEl.style.gridTemplateColumns = '';
+  const prevWidth = dmgEl.style.width;
+  dmgEl.style.width = 'max-content';
+  const needPx = Array.from(dmgEl.children).reduce((max, el) => Math.max(max, Math.ceil(el.getBoundingClientRect().width)), 1);
+  dmgEl.style.width = prevWidth;
+  const gapPx = 8; // gap-x-2
+  const availPx = dmgEl.parentElement.clientWidth || 300;
+  const colPx = needPx + 4;
+  const perRow = Math.max(1, Math.min(countForGrid, Math.floor((availPx + gapPx) / (colPx + gapPx))));
+  dmgEl.style.gridTemplateColumns = `repeat(${perRow}, minmax(0, 1fr))`;
   renderModeBadge();
   if (mode === 'online' && !isHost) $('aiOv').classList.toggle('hidden', !(aiSeatOf(G.turn) && !G.over && G.phase === 'playing'));
   $('btnUndo').disabled = !canUndo();

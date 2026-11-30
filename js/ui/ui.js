@@ -21,9 +21,24 @@ function updateUI() {
   const t = G.turn;
   $('turnInd').innerHTML = `${dotHtml(t)}${playerDisplayName(t)} (${t}P)${aiSeatOf(t) ? ' AI' : ''}${mode === 'online' && t === myRole ? ' ★あなた' : ''}`;
   const countForGrid = G.playerCount || 3;
-  // 石数は人数ぶん横一列に並べる(2行に折り返さない)。
-  $('dmg').style.gridTemplateColumns = `repeat(${countForGrid}, minmax(0, 1fr))`;
-  $('dmg').innerHTML = Array.from({length:countForGrid},(_,i)=>i+1).map(p => `<span class="min-w-0 whitespace-nowrap text-[11px] sm:text-xs">${dotHtml(p)}${playerDisplayName(p)} <strong>${G.board.filter(v => v === p).length}</strong>${G.out[p] ? '(投)' : ''}</span>`).join('');
+  const dmgEl = $('dmg');
+  dmgEl.innerHTML = Array.from({length:countForGrid},(_,i)=>i+1).map(p => `<span class="dmg-item min-w-0 flex items-center text-[11px] sm:text-xs">${dotHtml(p)}<span class="dmg-name">${playerDisplayName(p)}</span>&nbsp;<strong>${G.board.filter(v => v === p).length}</strong>${G.out[p] ? '(投)' : ''}</span>`).join('');
+  // 石数は人数ぶん並べる。列数は実測幅から決める(文字幅はテーマやフォントで変わるため、
+  // 固定係数だと切れたり折り返したりする)。
+  // 1行に収まるなら1行、収まらない狭い画面では折り返して名前を切らない。
+  dmgEl.style.gridTemplateColumns = '';
+  // 各項目の「自然な幅」を測るため、一時的に max-content にする
+  // (グリッド内では全幅に伸びてしまい、正しい必要幅が取れない)
+  const prevWidth = dmgEl.style.width;
+  dmgEl.style.width = 'max-content';
+  const needPx = Array.from(dmgEl.children).reduce((max, el) => Math.max(max, Math.ceil(el.getBoundingClientRect().width)), 1);
+  dmgEl.style.width = prevWidth;
+  const gapPx = 8; // gap-x-2
+  const availPx = dmgEl.parentElement.clientWidth || 300;
+  // 実測幅には端数が出るので、1列あたり数pxの余裕を見て列数を決める
+  const colPx = needPx + 4;
+  const perRow = Math.max(1, Math.min(countForGrid, Math.floor((availPx + gapPx) / (colPx + gapPx))));
+  dmgEl.style.gridTemplateColumns = `repeat(${perRow}, minmax(0, 1fr))`;
   renderModeBadge();
   if (mode === 'online' && !isHost) $('aiOv').classList.toggle('hidden', !(aiSeatOf(G.turn) && !G.over && G.phase === 'playing'));
   $('btnUndo').disabled = !canUndo();

@@ -168,3 +168,12 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
 @media (max-width:430px){
   #statusCard .flex-1.min-w-0{flex:1 1 100%}
 }
+
+/* ===== 現在の石数: 色名が長いテーマでも崩れないようにする =====
+   ダークモードの「マゼンタ」「イエロー」などは6人横並びだと列幅に収まらず、
+   隣の席と重なって読めなくなる。名前だけを縮小し、点と数字は残す。 */
+/* 点と数字は縮めず、名前だけを縮めて収める */
+#dmg .dmg-item{display:flex;align-items:center;gap:.15rem;overflow:hidden;white-space:nowrap}
+#dmg .dmg-item .dot{flex:0 0 auto}
+#dmg .dmg-item strong{flex:0 0 auto}
+#dmg .dmg-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
