@@ -177,3 +177,5 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
 #dmg .dmg-item .dot{flex:0 0 auto}
 #dmg .dmg-item strong{flex:0 0 auto}
 #dmg .dmg-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* 数字は桁数が変わっても幅が動かないよう等幅にする */
+#dmg .dmg-item strong{font-variant-numeric:tabular-nums}

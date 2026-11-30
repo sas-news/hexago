@@ -23,15 +23,22 @@ function updateUI() {
   const countForGrid = G.playerCount || 3;
   const dmgEl = $('dmg');
   dmgEl.innerHTML = Array.from({length:countForGrid},(_,i)=>i+1).map(p => `<span class="dmg-item min-w-0 flex items-center text-[11px] sm:text-xs">${dotHtml(p)}<span class="dmg-name">${playerDisplayName(p)}</span>&nbsp;<strong>${G.board.filter(v => v === p).length}</strong>${G.out[p] ? '(投)' : ''}</span>`).join('');
-  // 石数は人数ぶん並べる。列数は実測幅から決める(文字幅はテーマやフォントで変わるため、
-  // 固定係数だと切れたり折り返したりする)。
-  // 1行に収まるなら1行、収まらない狭い画面では折り返して名前を切らない。
+  // 石数は人数ぶん並べる。列数は「名前と画面幅」だけで決める。
+  // 数字の桁数で列数が変わると、1桁→2桁になった瞬間に改行位置が動いてしまうため、
+  // 幅を測るときは数字を最大桁(3桁)に置き換えて測る。
   dmgEl.style.gridTemplateColumns = '';
-  // 各項目の「自然な幅」を測るため、一時的に max-content にする
-  // (グリッド内では全幅に伸びてしまい、正しい必要幅が取れない)
   const prevWidth = dmgEl.style.width;
   dmgEl.style.width = 'max-content';
+  for (const el of dmgEl.children) {
+    const st = el.querySelector('strong');
+    if (st) st.textContent = '88';
+  }
   const needPx = Array.from(dmgEl.children).reduce((max, el) => Math.max(max, Math.ceil(el.getBoundingClientRect().width)), 1);
+  // 測った値を元の石数表示に戻す
+  Array.from(dmgEl.children).forEach((el, i) => {
+    const st = el.querySelector('strong');
+    if (st) st.textContent = String(G.board.filter(v => v === i + 1).length);
+  });
   dmgEl.style.width = prevWidth;
   const gapPx = 8; // gap-x-2
   const availPx = dmgEl.parentElement.clientWidth || 300;

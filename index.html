@@ -202,6 +202,8 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
 #dmg .dmg-item .dot{flex:0 0 auto}
 #dmg .dmg-item strong{flex:0 0 auto}
 #dmg .dmg-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
+/* 数字は桁数が変わっても幅が動かないよう等幅にする */
+#dmg .dmg-item strong{font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body class="min-h-screen flex flex-col items-center justify-between p-3 sm:p-6 select-none">
@@ -5469,7 +5471,15 @@ function updateUI() {
   dmgEl.style.gridTemplateColumns = '';
   const prevWidth = dmgEl.style.width;
   dmgEl.style.width = 'max-content';
+  for (const el of dmgEl.children) {
+    const st = el.querySelector('strong');
+    if (st) st.textContent = '88';
+  }
   const needPx = Array.from(dmgEl.children).reduce((max, el) => Math.max(max, Math.ceil(el.getBoundingClientRect().width)), 1);
+  Array.from(dmgEl.children).forEach((el, i) => {
+    const st = el.querySelector('strong');
+    if (st) st.textContent = String(G.board.filter(v => v === i + 1).length);
+  });
   dmgEl.style.width = prevWidth;
   const gapPx = 8; // gap-x-2
   const availPx = dmgEl.parentElement.clientWidth || 300;
