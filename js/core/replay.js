@@ -157,10 +157,12 @@
       if (reg.cols.length === 1) {
         const c = reg.cols[0];
         const enclosed = 1 / (1 + Math.max(0, reg.size - 5) / 3);
-        // 囲いの証拠: 空点に接するその色の石が多いほど「囲っている」確度が高い
+        // 囲いの証拠: 空点に接するその色の石が多いほど「囲っている」確度が高い。
+        // ただし領域が小さいほど少しで満点になり、1点の地が出入りするたびに
+        // 数%動いてしまうため、証拠の効きを緩めにする(下限側を持ち上げる)。
         const borders = new Set();
         for (const i of reg.points) for (const n of geo.NB[i]) if (board[n] === c) borders.add(n);
-        const evidence = Math.min(1, borders.size / 4);
+        const evidence = 0.5 + 0.5 * Math.min(1, borders.size / 4);
         const trust = Math.max(0, Math.min(1, enclosed * evidence * (0.35 + 0.65 * w)));
         raw[c] += reg.size * trust;
         const unclaimed = reg.size * (1 - trust);
@@ -254,6 +256,28 @@
   //   lead     = 各プレイヤーの持ち点シェア - 出場者の平均(2人戦は対称、単位は「盤面比」)
   //   leadPct  = 上記を百分率に(グラフの主役。序盤は数%で振り切れない)
   //   evals    = 参考値(地+石の絶対数。終局の score イベントで公式確定スコアに接続)
+  // グラフ用に前後数手の移動平均を取る(端は片側だけ)。
+  // 生の値は残し、smoothPct に平滑化した値を入れる。
+  function smoothLeadPct(rows, radius) {
+    const r = radius || 3;
+    if (rows.length < 3) { rows.forEach(row => { row.smoothPct = Object.assign({}, row.leadPct); }); return; }
+    const players = new Set();
+    rows.forEach(row => Object.keys(row.leadPct).forEach(p => players.add(p)));
+    rows.forEach((row, i) => {
+      const out = {};
+      players.forEach(ps => {
+        const p = +ps;
+        let sum = 0, n = 0;
+        for (let k = Math.max(0, i - r); k <= Math.min(rows.length - 1, i + r); k++) {
+          const v = rows[k].leadPct[p];
+          if (typeof v === 'number' && isFinite(v)) { sum += v; n++; }
+        }
+        if (n) out[p] = sum / n;
+      });
+      row.smoothPct = out;
+    });
+  }
+
   function advantageSeries(positions, geo, playerCount, names) {
     const rows = [];
     for (const pos of positions) {
@@ -263,13 +287,20 @@
       const evals = Array(playerCount + 1).fill(0);
       let lead = {}, leadPct = {};
       if (finalScores) {
-        // 終局(score イベント)は死に石を盤から除いただけの局面なので、
-        // 直前の形勢値をそのまま引き継ぐ。
-        // ※ ここで公式スコア(点)のシェアに切り替えると、%系列が最後の1点で
-        //   桁違いに飛んでしまう(グラフの「ありえない変化」の原因)。
+        // 終局(score イベント)は「死に石を取り除いただけ」の局面で、打った手ではない。
+        // ここで盤面から形勢を計算し直すと、死に石を除いたぶん評価が跳ねてしまう
+        // (勝者が石を失って有利になる、といった不自然な動き)。
+        // 1手前の形勢値をそのまま引き継ぎ、グラフを滑らかにつなぐ。
         for (let p = 1; p <= playerCount; p++) { evals[p] = Math.max(0, Number(finalScores[p]) || 0); }
-        const lv = leadValues(adv);
-        active.forEach((p, k) => { lead[p] = lv.lead[k]; leadPct[p] = lv.leadPct[k]; });
+        const prev = rows[rows.length - 1];
+        if (prev) {
+          active.forEach(p => {
+            if (prev.leadPct[p] !== undefined) { lead[p] = prev.lead[p]; leadPct[p] = prev.leadPct[p]; }
+          });
+        } else {
+          const lv = leadValues(adv);
+          active.forEach((p, k) => { lead[p] = lv.lead[k]; leadPct[p] = lv.leadPct[k]; });
+        }
       } else {
         const area = areaScores(pos.board, geo, playerCount);
         for (let p = 1; p <= playerCount; p++) if (!pos.out[p]) evals[p] = Math.round(area[p] * 10) / 10;
@@ -300,6 +331,10 @@
       }
       rows.push({ ply: pos.ply, kind: pos.note ? pos.note.kind : 'start', event: pos.note, evals, score: breakdown, lead, leadPct, out: pos.out.slice(), aiSeats: (pos.aiSeats || []).slice() });
     }
+    // 平滑化した系列。この形勢は「感で出している目安」なので、地の1点が
+    // 出入りしただけで数%跳ねると不自然に見える。前後数手の移動平均でなじませる。
+    // 生の値は rows[].leadPct にそのまま残す(凡例・判定用)。
+    smoothLeadPct(rows);
     let swing = null;
     for (let k = 1; k < rows.length; k++) {
       for (const key of Object.keys(rows[k].leadPct)) {

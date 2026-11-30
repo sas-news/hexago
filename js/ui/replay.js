@@ -169,8 +169,11 @@
 
   // グラフの値。終局(score)の公式確定スコアは点スケールが桁違いなので
   // リード%の系列としては使わず、最終局面は直前の形勢を引き継ぐ。
+  // 形勢は目安なので、グラフには平滑化した値(smoothPct)を使って
+  // 地の1点が出入りしただけで跳ねて見えないようにする。
   function graphValue(row, p) {
-    const v = row.leadPct[p];
+    const src = row.smoothPct || row.leadPct;
+    const v = src[p];
     return typeof v === 'number' && isFinite(v) ? v : null;
   }
 
