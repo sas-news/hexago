@@ -167,8 +167,8 @@
     return stroke || (dark ? '#ffffff' : '#000000');
   }
 
-  // グラフの値。終局(score)の公式確定スコアは点スケールが桁違いなので
-  // リード%の系列としては使わず、最終局面は直前の形勢を引き継ぐ。
+  // グラフの値。終局確定行(score イベント)の値はコア側で公式スコアから
+  // 作られており、グラフの終端の順位は結果と一致する。
   // 形勢は目安なので、グラフには平滑化した値(smoothPct)を使って
   // 地の1点が出入りしただけで跳ねて見えないようにする。
   function graphValue(row, p) {
@@ -742,8 +742,6 @@
 
     const last = series.rows[series.rows.length - 1];
     const scoreEvt = [...record.events].reverse().find(e => e.type === 'score');
-    const order = Array.from({ length: playerCount }, (_, i) => i + 1)
-      .sort((a, b) => (last.leadPct[b] ?? -999) - (last.leadPct[a] ?? -999));
 
     // ---- ヘッダ(中央寄せ) ----
     g.textBaseline = 'top';
@@ -828,6 +826,15 @@
         territory[p] = Math.round(territory[p] * 10) / 10;
       }
     }
+
+    // 順位は結果(公式スコア)順。同点は席順、投了した席は後ろ。
+    // 結果モーダルと同じ並びにして、カードと結果の順位が食い違わないようにする。
+    const order = Array.from({ length: playerCount }, (_, i) => i + 1).sort((a, b) => {
+      const oa = (last.out && last.out[a]) ? 1 : 0, ob = (last.out && last.out[b]) ? 1 : 0;
+      if (oa !== ob) return oa - ob;
+      if (scores[b] !== scores[a]) return scores[b] - scores[a];
+      return a - b;
+    });
 
     const rankY = gy + gh + 36;
     g.textBaseline = 'middle';

@@ -7,7 +7,8 @@
 //   1. 一色に囲まれた空点は「確定地」として加算
 //   2. 複数色に囲まれた「争点」は接する石の数で按分(模様・勢力の取り合いを表現)
 //   3. 呼吸点1以下の連(アタリ)は取られる可能性として評価から減ずる
-//   4. 終局の score イベントでは確定スコアに接続し、終局時の激変を見える化する
+//   4. 終局の score イベントでは公式スコアから最終点を作り、グラフの終端の順位を
+//      必ず結果と一致させる(目盛りは直近の振幅に合わせて急な拡大を防ぐ)
 //   5. lead = 評価値 - 出場プレイヤーの平均値(2人戦なら常に +x / -x の対称線)
 (function (root, factory) {
   'use strict';
@@ -195,6 +196,61 @@
     return { lead, leadPct: lead.map(v => v * 100) };
   }
 
+  // 終局(score イベント)の公式スコアを、グラフと同じ
+  // 「盤面の総点数に対する持ち分シェア − 出場者の平均」へ変換する。
+  // 地+石の合計は盤面の総点数以下なので、どちらにも入らない点は
+  // advantageOf と同じく出場者で等分したものとして扱う。
+  // → 変換後の順位は公式スコアの順位と必ず一致する。
+  function officialLeadPct(scores, active, total) {
+    const out = {}, n = active.length;
+    if (!n || !(total > 0)) return out;
+    const share = {};
+    let sum = 0;
+    for (const p of active) {
+      share[p] = Math.max(0, Number(scores[p]) || 0) / total;
+      sum += share[p];
+    }
+    const avg = sum / n;
+    for (const p of active) out[p] = (share[p] - avg) * 100;
+    return out;
+  }
+
+  // 直近数手(終局確定行を除く)の形勢の振幅。グラフの目盛りの基準に使う。
+  // 平滑化後の値があればそちらを使う(平滑化前の生値は1手の上下動が大きく、
+  // 目盛りの基準にするとグラフが急に拡大することがある)。
+  // 最低1%は確保し、終盤に形勢が動いていない対局でも勝敗の差が見えるようにする。
+  function recentLeadAmplitude(rows, active, recent) {
+    const RECENT = recent || 6;
+    let amp = 1;
+    for (let i = rows.length - 1, seen = 0; i >= 0 && seen < RECENT; i--) {
+      if (rows[i].isFinal) continue;
+      seen++;
+      const src = rows[i].smoothPct || rows[i].leadPct;
+      for (const p of active) {
+        const v = src[p];
+        if (typeof v === 'number' && isFinite(v)) amp = Math.max(amp, Math.abs(v));
+      }
+    }
+    return amp;
+  }
+
+  // 最終点(公式結果)の値。順位は公式スコアと必ず一致させる一方で、
+  // グラフの目盛り(直近数手の振幅)を大きく超えないよう全員を同じ比率で縮小する。
+  // 正の比率での拡大縮小は順位も同点も変えない。
+  function fitFinalLeadPct(rows, target, active) {
+    const out = {};
+    let maxTarget = 0;
+    for (const p of active) {
+      const v = target[p];
+      if (typeof v === 'number' && isFinite(v)) maxTarget = Math.max(maxTarget, Math.abs(v));
+    }
+    if (!(maxTarget > 0)) { for (const p of active) out[p] = 0; return out; }
+    const amp = recentLeadAmplitude(rows, active);
+    const scale = maxTarget > amp ? amp / maxTarget : 1;
+    for (const p of active) out[p] = target[p] * scale;
+    return out;
+  }
+
   // 棋譜レコード → 手数ごとの局面リスト(先頭 = 初期局面)。
   // 手数(ply) は play/pass/resign を数える。score イベントは死に石の除去を適用する。
   // 次に打つ席。打った人の「次」で、投了済みの席は飛ばす。
@@ -258,21 +314,30 @@
   //   evals    = 参考値(地+石の絶対数。終局の score イベントで公式確定スコアに接続)
   // グラフ用に前後数手の移動平均を取る(端は片側だけ)。
   // 生の値は残し、smoothPct に平滑化した値を入れる。
+  // 終局確定行(公式結果・投了終局)だけは平均に埋もれさせず、その値を最終値として固定する。
+  // (平均に混ぜると、接戦で最終点の順位が結果と食い違うことがある)
   function smoothLeadPct(rows, radius) {
     const r = radius || 3;
+    const isResultRow = rows.map(row => !!row.isFinal);
     if (rows.length < 3) { rows.forEach(row => { row.smoothPct = Object.assign({}, row.leadPct); }); return; }
     const players = new Set();
     rows.forEach(row => Object.keys(row.leadPct).forEach(p => players.add(p)));
     rows.forEach((row, i) => {
+      if (isResultRow[i]) { row.smoothPct = Object.assign({}, row.leadPct); return; }
       const out = {};
       players.forEach(ps => {
         const p = +ps;
+        // その局面ですでに投了している席は線を切る
+        // (過去の値を平滑化で引きずると、投了後も線が続いて順位がおかしくなる)
+        const self = row.leadPct[p];
+        if (typeof self !== 'number' || !isFinite(self)) return;
         let sum = 0, n = 0;
         for (let k = Math.max(0, i - r); k <= Math.min(rows.length - 1, i + r); k++) {
+          if (isResultRow[k]) continue; // 公式結果は平滑化の材料にしない
           const v = rows[k].leadPct[p];
           if (typeof v === 'number' && isFinite(v)) { sum += v; n++; }
         }
-        if (n) out[p] = sum / n;
+        out[p] = n ? sum / n : self;
       });
       row.smoothPct = out;
     });
@@ -280,27 +345,35 @@
 
   function advantageSeries(positions, geo, playerCount, names) {
     const rows = [];
-    for (const pos of positions) {
+    const allPlayers = Array.from({ length: playerCount }, (_, i) => i + 1);
+    const lastPosIndex = positions.length - 1;
+    for (let posIndex = 0; posIndex < positions.length; posIndex++) {
+      const pos = positions[posIndex];
       const finalScores = pos.note && pos.note.kind === 'score' && pos.note.scores ? pos.note.scores : null;
-      const active = Array.from({ length: playerCount }, (_, i) => i + 1).filter(p => !pos.out[p]);
+      const active = allPlayers.filter(p => !pos.out[p]);
       const adv = advantageOf(pos.board, geo, playerCount, pos.out);
       const evals = Array(playerCount + 1).fill(0);
+      const isLastPos = posIndex === lastPosIndex;
+      // 投了で終わった対局: 残った1席が勝ち。最終点を勝者だけの正の値にして、
+      // 投了した席の線は投了時点で切る(過去の値を引きずらない)。
+      const finalResign = !!(isLastPos && pos.note && pos.note.kind === 'resign' && active.length === 1);
       let lead = {}, leadPct = {};
+      let officialTarget = null, finalWinner = null;
       if (finalScores) {
         // 終局(score イベント)は「死に石を取り除いただけ」の局面で、打った手ではない。
         // ここで盤面から形勢を計算し直すと、死に石を除いたぶん評価が跳ねてしまう
         // (勝者が石を失って有利になる、といった不自然な動き)。
-        // 1手前の形勢値をそのまま引き継ぎ、グラフを滑らかにつなぐ。
+        // そこで最終点は公式スコア(勝敗の確定値)から作る。
+        // これによりグラフの終端の順位は必ず結果と一致する。
+        // 目盛りが急に拡大しないよう、値は平滑化後の直近の振幅に収める(下の最終行の処理)。
         for (let p = 1; p <= playerCount; p++) { evals[p] = Math.max(0, Number(finalScores[p]) || 0); }
-        const prev = rows[rows.length - 1];
-        if (prev) {
-          active.forEach(p => {
-            if (prev.leadPct[p] !== undefined) { lead[p] = prev.lead[p]; leadPct[p] = prev.leadPct[p]; }
-          });
-        } else {
-          const lv = leadValues(adv);
-          active.forEach((p, k) => { lead[p] = lv.lead[k]; leadPct[p] = lv.leadPct[k]; });
-        }
+        officialTarget = officialLeadPct(finalScores, active, geo.points.length);
+        for (const p of active) { lead[p] = officialTarget[p] / 100; leadPct[p] = officialTarget[p]; }
+      } else if (finalResign) {
+        // 投了で終わった対局: 残った1席が勝ち。値は平滑化後に決める
+        // (勝者が上に来ることだけを保証する)。
+        finalWinner = active[0];
+        lead[finalWinner] = 0; leadPct[finalWinner] = 0;
       } else {
         const area = areaScores(pos.board, geo, playerCount);
         for (let p = 1; p <= playerCount; p++) if (!pos.out[p]) evals[p] = Math.round(area[p] * 10) / 10;
@@ -329,16 +402,39 @@
           breakdown[p] = { terr: terr[p], stones: stones[p], total: terr[p] + stones[p], official: false };
         }
       }
-      rows.push({ ply: pos.ply, kind: pos.note ? pos.note.kind : 'start', event: pos.note, evals, score: breakdown, lead, leadPct, out: pos.out.slice(), aiSeats: (pos.aiSeats || []).slice() });
+      rows.push({ ply: pos.ply, kind: pos.note ? pos.note.kind : 'start', event: pos.note, evals, score: breakdown, lead, leadPct, out: pos.out.slice(), aiSeats: (pos.aiSeats || []).slice(), isFinal: !!(finalScores || finalResign), officialTarget, finalWinner });
     }
     // 平滑化した系列。この形勢は「感で出している目安」なので、地の1点が
     // 出入りしただけで数%跳ねると不自然に見える。前後数手の移動平均でなじませる。
     // 生の値は rows[].leadPct にそのまま残す(凡例・判定用)。
     smoothLeadPct(rows);
+    // 最終行の値は平滑化後の目盛りに合わせて決める。
+    // 公式結果の順位を保ったまま全員を同じ比率で縮小するので、
+    // 順位は結果と一致し、目盛りは直近の形勢から急に拡大しない。
+    for (const row of rows) {
+      if (!row.isFinal) continue;
+      if (row.officialTarget) {
+        const active = allPlayers.filter(p => !row.out[p]);
+        const pct = fitFinalLeadPct(rows, row.officialTarget, active);
+        row.lead = {}; row.leadPct = pct;
+        for (const p of active) row.lead[p] = pct[p] / 100;
+        row.smoothPct = Object.assign({}, pct);
+      } else if (row.finalWinner) {
+        const amp = recentLeadAmplitude(rows, allPlayers);
+        row.lead = {}; row.leadPct = {}; row.smoothPct = {};
+        row.lead[row.finalWinner] = amp / 100;
+        row.leadPct[row.finalWinner] = amp;
+        row.smoothPct[row.finalWinner] = amp;
+      }
+    }
+    // 最大の形勢変化は「手」の単位で見る。終局確定行は結果そのものなので除く
+    // (含めると、結果と推定のズレが「最大の形勢変化」として表示されてしまう)。
     let swing = null;
     for (let k = 1; k < rows.length; k++) {
+      if (rows[k].isFinal) continue;
       for (const key of Object.keys(rows[k].leadPct)) {
         const p = +key;
+        if (rows[k - 1].leadPct[p] === undefined) continue; // 投了で抜けた席は比較しない
         const delta = (rows[k].leadPct[p] ?? 0) - (rows[k - 1].leadPct[p] ?? 0);
         if (!swing || Math.abs(delta) > Math.abs(swing.delta)) swing = { ply: rows[k].ply, player: p, delta };
       }

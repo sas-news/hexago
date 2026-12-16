@@ -183,7 +183,15 @@ function finishScore() {
   const top = rank.filter(p => sc[p] === sc[rank[0]]);
   const title = top.length > 1 ? `引き分け (${top.map(p => playerName(p)).join('・')} ${sc[rank[0]]}点)` : `${playerName(rank[0])}の勝ち (${sc[rank[0]]}点)`;
   const row = p => `<div class="flex justify-between items-center gap-3"><span class="whitespace-nowrap"><span class="dot" style="background:${playerFill(p)};border-color:${playerStroke(p)}"></span>${playerName(p)}${G.out[p] ? ' (投了)' : ''}</span><span class="text-right">地 ${t[p]} ＋ 石 ${stones[p]} ＝ <strong>${sc[p]}点</strong></span></div>`;
-  G.result = { title, details: Array.from({length:G.playerCount||3},(_,i)=>i+1).map(row).join('') };
+  // 結果モーダルは順位順(同点は席順、投了した席は後ろ)に並べる。
+  // 席番号順のままだと、グラフや結果カードの順位と食い違って見えるため。
+  const order = Array.from({length:G.playerCount||3},(_,i)=>i+1).sort((a, b) => {
+    const oa = G.out[a] ? 1 : 0, ob = G.out[b] ? 1 : 0;
+    if (oa !== ob) return oa - ob;
+    if (sc[b] !== sc[a]) return sc[b] - sc[a];
+    return a - b;
+  });
+  G.result = { title, details: order.map(row).join('') };
   if (typeof recordGameEvent === 'function') recordGameEvent({ type: 'score', removed: removedForRecord, scores: sc, result: title });
   snd.win(); showResult(); if (typeof autoOpenReplayOnEnd === 'function') autoOpenReplayOnEnd();
 }

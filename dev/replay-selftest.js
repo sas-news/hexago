@@ -206,6 +206,71 @@ function buildScenario(record) {
     ok(dec.record.events.filter(e => e.type === 'seat').length === 1, '共有で切替イベントが保たれる');
   }
 
+  // ---- 終局の順位は公式結果と一致する ----
+  // 盤面の形勢は1P有利だが、公式スコアは2Pの勝ち、という対局を人工的に作る。
+  // (以前は終局行が直前の形勢を引き継いでいたため、グラフの終端だけ順位が逆になった)
+  {
+    const g = R.buildGeometry(9);
+    const pts = g.points.length;
+    const board = new Array(pts).fill(0);
+    [0, 1, 2, 3, 4, 5, 6, 7].forEach(i => { board[i] = 1; });
+    board[50] = 2; board[51] = 2;
+    const pos = [
+      { board: new Array(pts).fill(0), last: -1, passes: 0, out: [false, false, false], note: null, ply: 0, aiSeats: [], turn: 1 },
+      { board: board.slice(), last: 50, passes: 0, out: [false, false, false], note: { kind: 'play', player: 2, point: 50 }, ply: 1, aiSeats: [], turn: 1 },
+      { board: board.slice(), last: 50, passes: 0, out: [false, false, false], note: { kind: 'score', removed: 0, scores: [0, 10, 30], result: '2Pの勝ち (30点)' }, ply: 1, aiSeats: [], turn: 1 }
+    ];
+    const ser = R.advantageSeries(pos, g, 2);
+    const last = ser.rows[ser.rows.length - 1];
+    ok(last.kind === 'score' && last.isFinal === true, '終局(score)行は最終行として扱う');
+    const prev = ser.rows[ser.rows.length - 2];
+    ok((prev.leadPct[1] ?? 0) > 0, '終局前の形勢は1P有利(前提)');
+    ok((last.leadPct[2] ?? 0) > (last.leadPct[1] ?? 0), '最終点の順位は公式スコア順(2P > 1P)');
+    ok((last.smoothPct[2] ?? 0) > (last.smoothPct[1] ?? 0), 'グラフ描画に使う平滑化後も結果と同じ順位');
+    ok(Math.abs(last.smoothPct[2] - last.leadPct[2]) < 1e-9, '終局の最終点は平滑化で薄まらない');
+    ok(last.evals[1] === 10 && last.evals[2] === 30, '最終行の evals は公式確定スコア');
+    // 目盛りが急に拡大しない: 最終点は平滑化後の直近の形勢の振幅(最低1%)以内
+    let recentAmp = 1;
+    for (let k = 0; k < ser.rows.length - 1; k++) for (const p of [1, 2]) recentAmp = Math.max(recentAmp, Math.abs((ser.rows[k].smoothPct || ser.rows[k].leadPct)[p] ?? 0));
+    ok(Math.max(Math.abs(last.leadPct[1]), Math.abs(last.leadPct[2])) <= recentAmp + 1e-9, '最終点は直近の目盛りを超えない(グラフが急に拡大しない)');
+    // 最大の形勢変化は「手」の変化から選び、終局行は含めない
+    let moveMax = 0;
+    for (let k = 1; k < ser.rows.length; k++) {
+      if (ser.rows[k].isFinal) continue;
+      for (const p of [1, 2]) {
+        if (ser.rows[k - 1].leadPct[p] === undefined) continue;
+        moveMax = Math.max(moveMax, Math.abs((ser.rows[k].leadPct[p] ?? 0) - (ser.rows[k - 1].leadPct[p] ?? 0)));
+      }
+    }
+    ok(!!ser.swing && Math.abs(Math.abs(ser.swing.delta) - moveMax) < 1e-9, '最大の形勢変化は手の変化から選ぶ(終局行を除く)');
+  }
+
+  // ---- 投了終局: 勝者だけが最終行に残り、投了した席の線は投了時点で切れる ----
+  {
+    const g = R.buildGeometry(9);
+    const pts = g.points.length;
+    const out3 = [false, false, false, true];
+    const outFinal = [false, true, false, true];
+    const pos = [
+      { board: new Array(pts).fill(0), last: -1, passes: 0, out: [false, false, false, false], note: null, ply: 0, aiSeats: [], turn: 1 },
+      { board: new Array(pts).fill(0), last: 0, passes: 0, out: [false, false, false, false], note: { kind: 'play', player: 1, point: 0 }, ply: 1, aiSeats: [], turn: 2 },
+      { board: new Array(pts).fill(0), last: 1, passes: 0, out: [false, false, false, false], note: { kind: 'play', player: 2, point: 1 }, ply: 2, aiSeats: [], turn: 3 },
+      { board: new Array(pts).fill(0), last: 1, passes: 0, out: out3, note: { kind: 'resign', player: 3 }, ply: 3, aiSeats: [], turn: 1 },
+      { board: new Array(pts).fill(0), last: 2, passes: 0, out: out3, note: { kind: 'play', player: 1, point: 2 }, ply: 4, aiSeats: [], turn: 2 },
+      { board: new Array(pts).fill(0), last: 3, passes: 0, out: out3, note: { kind: 'play', player: 2, point: 3 }, ply: 5, aiSeats: [], turn: 1 },
+      { board: new Array(pts).fill(0), last: 3, passes: 0, out: outFinal, note: { kind: 'resign', player: 1 }, ply: 6, aiSeats: [], turn: 2 }
+    ];
+    const ser = R.advantageSeries(pos, g, 3);
+    const rows = ser.rows;
+    ok(rows[3].smoothPct[3] === undefined, '投了した席は投了行で線が切れる');
+    ok(rows[4].smoothPct[3] === undefined && rows[5].smoothPct[3] === undefined, '投了後も過去の値を引きずらない');
+    const last = rows[rows.length - 1];
+    ok(last.kind === 'resign' && last.isFinal === true, '投了終局の最終行は最終行として扱う');
+    ok(Object.keys(last.leadPct).length === 1 && last.leadPct[2] > 0, '投了終局の最終行は残った勝者だけが正の値');
+    ok(Math.abs(last.smoothPct[2] - last.leadPct[2]) < 1e-9, '投了終局の最終点は平滑化で薄まらない');
+    ok(!ser.swing || ser.swing.ply !== last.ply, '最大の形勢変化に投了終局行は含めない');
+  }
+
   function nextToZero(row) { return Math.abs(row.lead[1] ?? 0) < 1e-9 && Math.abs(row.lead[2] ?? 0) < 1e-9; }
 
   process.exit(failed ? 1 : 0);
