@@ -4058,12 +4058,12 @@ function resign() {
   }
   function isMoveEvent(event) { return !!event && MOVE_TYPES.includes(event.type); }
   function groupOn(board, geo, i) {
-    const color = board[i], seen = new Set([i]), stack = [i], list = [];
+    const color = board[i], seen = new Set([i]), stack = [i];
     while (stack.length) {
-      const x = stack.pop(); list.push(x);
+      const x = stack.pop();
       for (const n of geo.NB[x]) if (board[n] === color && !seen.has(n)) { seen.add(n); stack.push(n); }
     }
-    return list;
+    return [...seen];
   }
   function libertiesOfGroup(board, geo, list) {
     const libs = new Set();
@@ -4134,39 +4134,121 @@ function resign() {
     const filled = board.reduce((n, v) => n + (v ? 1 : 0), 0) / Math.max(1, board.length);
     return 0.12 + 0.88 * Math.pow(Math.min(1, Math.max(0, filled)), 0.75);
   }
+  function regionIdsOf(board, geo) {
+    const regions = emptyRegions(board, geo);
+    const id = new Array(board.length).fill(-1);
+    for (let k = 0; k < regions.length; k++) for (const i of regions[k].points) id[i] = k;
+    return { regions, id };
+  }
+  function countEyes(board, geo, list, color) {
+    const own = new Set(list), eyes = new Set();
+    for (const x of list) for (const n of geo.NB[x]) {
+      if (board[n] || eyes.has(n)) continue;
+      const around = geo.NB[n];
+      if (around.length >= 3 && around.every(y => board[y] === color || own.has(y))) eyes.add(n);
+    }
+    return eyes.size;
+  }
+  function canEnemyCaptureGroup(board, geo, group0, color, playerCount) {
+    let b = board.slice();
+    let grp = group0.slice();
+    if (!grp.length || !b[grp[0]]) return false;
+    for (let step = 0; step < 64; step++) {
+      const libs = new Set();
+      for (const s of grp) for (const n of geo.NB[s]) if (!b[n]) libs.add(n);
+      if (!libs.size) return true;
+      let moved = false;
+      const order = [];
+      for (let c = 1; c <= playerCount; c++) if (c !== color) order.push(c);
+      for (const l of [...libs]) {
+        const near = [];
+        for (const n of geo.NB[l]) if (b[n] && b[n] !== color && !near.includes(b[n])) near.push(b[n]);
+        for (const c of order) if (!near.includes(c)) near.push(c);
+        for (const enemy of near) {
+          const res = simulateOnBoard(b, geo, l, enemy);
+          if (!res) continue;
+          b = res.a;
+          if (!b[grp[0]]) return true;
+          grp = groupOn(b, geo, grp[0]);
+          moved = true;
+          break;
+        }
+        if (moved) break;
+      }
+      if (!moved) return false; // どの敵も埋められない = 生き(セキ含む)
+    }
+    return false;
+  }
+  function deadStonesForEval(board, geo, playerCount, force) {
+    let stones = 0;
+    for (const v of board) if (v) stones++;
+    const filled = stones / Math.max(1, board.length);
+    if (!force && filled < 0.45) return [];
+    const { regions, id } = regionIdsOf(board, geo);
+    const seen = new Set(), dead = [];
+    for (let i = 0; i < board.length; i++) {
+      if (!board[i] || seen.has(i)) continue;
+      const color = board[i];
+      const g = groupOn(board, geo, i);
+      g.forEach(x => seen.add(x));
+      if (countEyes(board, geo, g, color) >= 2) continue; // 二眼は無条件で生き
+      const libs = new Set();
+      for (const x of g) for (const n of geo.NB[x]) if (!board[n]) libs.add(n);
+      if (!libs.size) continue;
+      let enclosed = true;
+      for (const l of libs) {
+        const reg = regions[id[l]];
+        if (!reg) { enclosed = false; break; }
+        if (!reg.cols.some(c => c !== color)) { enclosed = false; break; }
+        if (reg.size > Math.max(6, g.length * 2 + 2)) { enclosed = false; break; }
+      }
+      if (!enclosed) continue;
+      if (canEnemyCaptureGroup(board, geo, g, color, playerCount)) dead.push(...g);
+    }
+    return [...new Set(dead)];
+  }
+  function boardWithoutDead(board, dead) {
+    if (!dead || !dead.length) return board;
+    const set = new Set(dead);
+    return board.map((v, i) => (v && set.has(i)) ? 0 : v);
+  }
   const EPS = 1e-9;
-  function advantageOf(board, geo, playerCount, out) {
+  function advantageOf(board, geo, playerCount, out, options) {
     const active = Array.from({ length: playerCount }, (_, i) => i + 1).filter(p => !(out && out[p]));
     const raw = Array(playerCount + 1).fill(0);
     if (active.length <= 1) return { values: active.map(() => 1), raw, active };
+    const dead = options && options.dead ? options.dead : null;
+    const settle = options && typeof options.settle === 'number' ? Math.max(0, Math.min(1, options.settle)) : 0;
+    const b = boardWithoutDead(board, dead);
     const total = Math.max(1, board.length);
-    const w = contestedWeight(board, geo);
-    board.forEach(v => { if (v) raw[v]++; });
+    const w = contestedWeight(b, geo);
+    b.forEach(v => { if (v) raw[v]++; });
     const base = 1 / active.length;
     active.forEach(p => { raw[p] += 0; });
-    for (const reg of emptyRegions(board, geo)) {
+    for (const reg of emptyRegions(b, geo)) {
       if (reg.cols.length === 1) {
         const c = reg.cols[0];
         const enclosed = 1 / (1 + Math.max(0, reg.size - 5) / 3);
         const borders = new Set();
-        for (const i of reg.points) for (const n of geo.NB[i]) if (board[n] === c) borders.add(n);
+        for (const i of reg.points) for (const n of geo.NB[i]) if (b[n] === c) borders.add(n);
         const evidence = 0.5 + 0.5 * Math.min(1, borders.size / 4);
-        const trust = Math.max(0, Math.min(1, enclosed * evidence * (0.35 + 0.65 * w)));
+        const baseTrust = Math.max(0, Math.min(1, enclosed * evidence * (0.35 + 0.65 * w)));
+        const trust = baseTrust + (1 - baseTrust) * settle;
         raw[c] += reg.size * trust;
         const unclaimed = reg.size * (1 - trust);
         active.forEach(p => { raw[p] += unclaimed * base; });
       } else if (reg.cols.length > 1) {
         const touch = reg.cols.map(() => 0);
-        for (const i of reg.points) for (const n of geo.NB[i]) if (board[n]) touch[reg.cols.indexOf(board[n])]++;
-        const sum = touch.reduce((a, b) => a + b, 0);
-        const claimed = Math.min(1, w);
+        for (const i of reg.points) for (const n of geo.NB[i]) if (b[n]) touch[reg.cols.indexOf(b[n])]++;
+        const sum = touch.reduce((a, b2) => a + b2, 0);
+        const claimed = Math.min(1, w) * (1 - settle);
         if (sum > 0) reg.cols.forEach((c, k) => { raw[c] += reg.size * claimed * (touch[k] / sum); });
         active.forEach(p => { raw[p] += reg.size * (1 - claimed) * base; });
       }
     }
-    const weak = weakStoneLoss(board, geo);
-    const held = active.map(p => Math.max(0, raw[p] - (weak.get(p) || 0)));
-    return { values: held.map(v => v / total), raw, active };
+    const weak = weakStoneLoss(b, geo);
+    const held = active.map(p => Math.max(0, raw[p] - (weak.get(p) || 0) * (1 - settle)));
+    return { values: held.map(v => v / total), raw, active, dead: dead || null };
   }
   function leadValues(adv) {
     const vals = adv.values;
@@ -4201,19 +4283,6 @@ function resign() {
       }
     }
     return amp;
-  }
-  function fitFinalLeadPct(rows, target, active) {
-    const out = {};
-    let maxTarget = 0;
-    for (const p of active) {
-      const v = target[p];
-      if (typeof v === 'number' && isFinite(v)) maxTarget = Math.max(maxTarget, Math.abs(v));
-    }
-    if (!(maxTarget > 0)) { for (const p of active) out[p] = 0; return out; }
-    const amp = recentLeadAmplitude(rows, active);
-    const scale = maxTarget > amp ? amp / maxTarget : 1;
-    for (const p of active) out[p] = target[p] * scale;
-    return out;
   }
   function nextTurnAfter(player, outArr, playerCount) {
     const n = Math.max(1, playerCount | 0);
@@ -4287,45 +4356,86 @@ function resign() {
       row.smoothPct = out;
     });
   }
+  const CLOSING_PLIES = 10;
   function advantageSeries(positions, geo, playerCount, names) {
     const rows = [];
     const allPlayers = Array.from({ length: playerCount }, (_, i) => i + 1);
     const lastPosIndex = positions.length - 1;
+    const lastPos = positions[lastPosIndex];
+    const lastActive = allPlayers.filter(p => !lastPos.out[p]);
+    const hasResult = !!(lastPos.note && (
+      (lastPos.note.kind === 'score' && lastPos.note.scores) ||
+      (lastPos.note.kind === 'resign' && lastActive.length === 1)
+    ));
+    let endBoardIndex = lastPosIndex;
+    while (endBoardIndex > 0 && positions[endBoardIndex].note && positions[endBoardIndex].note.kind === 'score') endBoardIndex--;
+    const closingPlies = Math.max(4, Math.min(CLOSING_PLIES, Math.round(endBoardIndex * 0.25)));
+    const total = geo.points.length;
+    const info = [];
     for (let posIndex = 0; posIndex < positions.length; posIndex++) {
       const pos = positions[posIndex];
       const finalScores = pos.note && pos.note.kind === 'score' && pos.note.scores ? pos.note.scores : null;
       const active = allPlayers.filter(p => !pos.out[p]);
-      const adv = advantageOf(pos.board, geo, playerCount, pos.out);
-      const evals = Array(playerCount + 1).fill(0);
       const isLastPos = posIndex === lastPosIndex;
       const finalResign = !!(isLastPos && pos.note && pos.note.kind === 'resign' && active.length === 1);
+      const distance = hasResult ? Math.max(0, endBoardIndex - posIndex) : Infinity;
+      const closing = (hasResult && endBoardIndex >= 12)
+        ? Math.max(0, Math.min(1, (closingPlies - distance) / closingPlies))
+        : 0;
+      const dead = finalScores ? [] : deadStonesForEval(pos.board, geo, playerCount, closing >= 0.5);
+      const deadSet = new Set(dead);
+      let aliveStones = 0;
+      for (let i = 0; i < pos.board.length; i++) if (pos.board[i] && !deadSet.has(i)) aliveStones++;
+      const fill = aliveStones / Math.max(1, total);
+      const fillSettle = Math.max(0, Math.min(1, (fill - 0.4) / 0.35));
+      info.push({ finalScores, active, isLastPos, finalResign, distance, closing, dead, settle: Math.max(fillSettle, closing) });
+    }
+    const DEAD_WINDOW = 2, DEAD_VOTES = 3;
+    const stableDead = info.map((inf, i) => {
+      if (inf.finalScores || inf.closing >= 0.9) return inf.dead;
+      const votes = new Map();
+      for (let k = Math.max(0, i - DEAD_WINDOW); k <= Math.min(info.length - 1, i + DEAD_WINDOW); k++) {
+        for (const x of info[k].dead) votes.set(x, (votes.get(x) || 0) + 1);
+      }
+      const board = positions[i].board, out = [];
+      for (const [x, v] of votes) if (board[x] && v >= DEAD_VOTES) out.push(x);
+      return out;
+    });
+    for (let posIndex = 0; posIndex < positions.length; posIndex++) {
+      const pos = positions[posIndex];
+      const inf = info[posIndex];
+      const { finalScores, active, finalResign, closing, settle } = inf;
+      const dead = stableDead[posIndex];
+      const deadSet = new Set(dead);
+      const evals = Array(playerCount + 1).fill(0);
+      const cleaned = boardWithoutDead(pos.board, dead);
+      const adv = advantageOf(pos.board, geo, playerCount, pos.out, { dead, settle });
+      const area = areaScores(cleaned, geo, playerCount);
       let lead = {}, leadPct = {};
-      let officialTarget = null, finalWinner = null;
+      let finalWinner = null;
       if (finalScores) {
         for (let p = 1; p <= playerCount; p++) { evals[p] = Math.max(0, Number(finalScores[p]) || 0); }
-        officialTarget = officialLeadPct(finalScores, active, geo.points.length);
-        for (const p of active) { lead[p] = officialTarget[p] / 100; leadPct[p] = officialTarget[p]; }
+        const target = officialLeadPct(finalScores, active, total);
+        for (const p of active) { lead[p] = target[p] / 100; leadPct[p] = target[p]; }
       } else if (finalResign) {
         finalWinner = active[0];
         lead[finalWinner] = 0; leadPct[finalWinner] = 0;
       } else {
-        const area = areaScores(pos.board, geo, playerCount);
         for (let p = 1; p <= playerCount; p++) if (!pos.out[p]) evals[p] = Math.round(area[p] * 10) / 10;
         const lv = leadValues(adv);
         active.forEach((p, k) => { lead[p] = lv.lead[k]; leadPct[p] = lv.leadPct[k]; });
       }
-      const area = areaScores(pos.board, geo, playerCount);
       const stones = Array(playerCount + 1).fill(0), terr = Array(playerCount + 1).fill(0);
-      pos.board.forEach(v => { if (v) stones[v]++; });
+      for (let i = 0; i < pos.board.length; i++) { const v = pos.board[i]; if (v && !deadSet.has(i)) stones[v]++; }
       for (let p = 1; p <= playerCount; p++) terr[p] = Math.max(0, Math.round(area[p] - stones[p]));
       const useOfficial = !!(finalScores && !pos.out.some(() => false));
       let breakdown = null;
       if (useOfficial) {
         breakdown = Array(playerCount + 1).fill(null);
         for (let p = 1; p <= playerCount; p++) {
-          const total = Math.max(0, Number(finalScores[p]) || 0);
+          const totalSc = Math.max(0, Number(finalScores[p]) || 0);
           const st = stones[p];
-          breakdown[p] = { terr: Math.max(0, total - st), stones: st, total, official: true };
+          breakdown[p] = { terr: Math.max(0, totalSc - st), stones: st, total: totalSc, official: true };
         }
       } else {
         breakdown = Array(playerCount + 1).fill(null);
@@ -4334,32 +4444,44 @@ function resign() {
           breakdown[p] = { terr: terr[p], stones: stones[p], total: terr[p] + stones[p], official: false };
         }
       }
-      rows.push({ ply: pos.ply, kind: pos.note ? pos.note.kind : 'start', event: pos.note, evals, score: breakdown, lead, leadPct, out: pos.out.slice(), aiSeats: (pos.aiSeats || []).slice(), isFinal: !!(finalScores || finalResign), officialTarget, finalWinner });
+      rows.push({ ply: pos.ply, kind: pos.note ? pos.note.kind : 'start', event: pos.note, evals, score: breakdown, lead, leadPct, out: pos.out.slice(), aiSeats: (pos.aiSeats || []).slice(), isFinal: !!(finalScores || finalResign), finalWinner, dead: dead.length, closing });
     }
-    smoothLeadPct(rows);
+    const smoothRadius = Math.max(2, Math.min(6, Math.floor((rows.length - 1) / 8)));
+    smoothLeadPct(rows, smoothRadius);
     for (const row of rows) {
-      if (!row.isFinal) continue;
-      if (row.officialTarget) {
-        const active = allPlayers.filter(p => !row.out[p]);
-        const pct = fitFinalLeadPct(rows, row.officialTarget, active);
-        row.lead = {}; row.leadPct = pct;
-        for (const p of active) row.lead[p] = pct[p] / 100;
-        row.smoothPct = Object.assign({}, pct);
-      } else if (row.finalWinner) {
-        const amp = recentLeadAmplitude(rows, allPlayers);
-        row.lead = {}; row.leadPct = {}; row.smoothPct = {};
-        row.lead[row.finalWinner] = amp / 100;
-        row.leadPct[row.finalWinner] = amp;
-        row.smoothPct[row.finalWinner] = amp;
+      if (!row.isFinal || !row.finalWinner) continue;
+      const amp = recentLeadAmplitude(rows, allPlayers);
+      row.lead = {}; row.leadPct = {}; row.smoothPct = {};
+      row.lead[row.finalWinner] = amp / 100;
+      row.leadPct[row.finalWinner] = amp;
+      row.smoothPct[row.finalWinner] = amp;
+    }
+    const finalRow = rows[rows.length - 1];
+    if (finalRow && finalRow.isFinal && finalRow.leadPct && endBoardIndex >= 12) {
+      for (let d = 0; d <= closingPlies; d++) {
+        const k = endBoardIndex - d;
+        if (k < 0) break;
+        const row = rows[k];
+        if (!row || row.isFinal || !row.smoothPct) continue;
+        const w = typeof row.closing === 'number' ? Math.max(0, Math.min(1, row.closing)) : 0;
+        if (!(w > 0)) continue;
+        for (const key of Object.keys(finalRow.leadPct)) {
+          const p = +key;
+          const base = row.smoothPct[p];
+          if (typeof base !== 'number' || !isFinite(base)) continue;
+          row.smoothPct[p] = base + (finalRow.leadPct[p] - base) * w;
+        }
       }
     }
     let swing = null;
     for (let k = 1; k < rows.length; k++) {
       if (rows[k].isFinal) continue;
-      for (const key of Object.keys(rows[k].leadPct)) {
+      for (const key of Object.keys(rows[k].smoothPct || rows[k].leadPct)) {
         const p = +key;
-        if (rows[k - 1].leadPct[p] === undefined) continue; // 投了で抜けた席は比較しない
-        const delta = (rows[k].leadPct[p] ?? 0) - (rows[k - 1].leadPct[p] ?? 0);
+        const prevSrc = rows[k - 1].smoothPct || rows[k - 1].leadPct;
+        const rowSrc = rows[k].smoothPct || rows[k].leadPct;
+        if (prevSrc[p] === undefined || rowSrc[p] === undefined) continue; // 投了で抜けた席は比較しない
+        const delta = rowSrc[p] - prevSrc[p];
         if (!swing || Math.abs(delta) > Math.abs(swing.delta)) swing = { ply: rows[k].ply, player: p, delta };
       }
     }
@@ -4495,7 +4617,7 @@ function resign() {
     (data.n || []).forEach((n, i) => { if (n) names[i + 1] = n; });
     return { record, size, playerCount, names };
   }
-  return { version: 1, buildGeometry, isMoveEvent, replayPositions, simulateOnBoard, emptyRegions, areaScores, contestedWeight, advantageOf, leadValues, weakStoneLoss, advantageSeries, drawBoard, SHARE_VERSION, toSharePayload, encodeShare, decodeShare };
+  return { version: 1, buildGeometry, isMoveEvent, replayPositions, simulateOnBoard, emptyRegions, areaScores, contestedWeight, advantageOf, leadValues, weakStoneLoss, advantageSeries, deadStonesForEval, officialLeadPct, drawBoard, SHARE_VERSION, toSharePayload, encodeShare, decodeShare };
 });
 
 // --- ./js/ai/heuristic.js ---
@@ -7504,8 +7626,9 @@ window.addEventListener('offline', () => {
     if (g.roundRect) g.roundRect(gx - 12, gy - 10, gw + 24, gh + 20, 14); else g.rect(gx - 12, gy - 10, gw + 24, gh + 20);
     g.fillStyle = t.panel; g.fill();
     g.strokeStyle = t.panelBorder; g.lineWidth = 1.5; g.stroke();
+    const graphPct = row => row.smoothPct || row.leadPct;
     let maxAbs = 1;
-    for (const row of series.rows) for (const k of Object.keys(row.leadPct)) maxAbs = Math.max(maxAbs, Math.abs(row.leadPct[k]));
+    for (const row of series.rows) for (const k of Object.keys(graphPct(row))) maxAbs = Math.max(maxAbs, Math.abs(graphPct(row)[k]));
     const rows = series.rows;
     const yy = v => gy + gh / 2 - (v / maxAbs) * (gh / 2 - 6);
     const xx = i => gx + (rows.length <= 1 ? gw / 2 : (i / (rows.length - 1)) * gw);
@@ -7517,7 +7640,7 @@ window.addEventListener('offline', () => {
       g.beginPath();
       let started = false;
       for (let k = 0; k < rows.length; k++) {
-        const v = rows[k].leadPct[p];
+        const v = graphPct(rows[k])[p];
         if (typeof v !== 'number' || !isFinite(v)) { started = false; continue; }
         if (!started) { g.moveTo(xx(k), yy(v)); started = true; } else g.lineTo(xx(k), yy(v));
       }

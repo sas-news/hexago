@@ -229,20 +229,56 @@ function buildScenario(record) {
     ok((last.smoothPct[2] ?? 0) > (last.smoothPct[1] ?? 0), 'グラフ描画に使う平滑化後も結果と同じ順位');
     ok(Math.abs(last.smoothPct[2] - last.leadPct[2]) < 1e-9, '終局の最終点は平滑化で薄まらない');
     ok(last.evals[1] === 10 && last.evals[2] === 30, '最終行の evals は公式確定スコア');
-    // 目盛りが急に拡大しない: 最終点は平滑化後の直近の形勢の振幅(最低1%)以内
-    let recentAmp = 1;
-    for (let k = 0; k < ser.rows.length - 1; k++) for (const p of [1, 2]) recentAmp = Math.max(recentAmp, Math.abs((ser.rows[k].smoothPct || ser.rows[k].leadPct)[p] ?? 0));
-    ok(Math.max(Math.abs(last.leadPct[1]), Math.abs(last.leadPct[2])) <= recentAmp + 1e-9, '最終点は直近の目盛りを超えない(グラフが急に拡大しない)');
-    // 最大の形勢変化は「手」の変化から選び、終局行は含めない
+    // 最終点は公式スコアから作った値そのもの(縮小しない)
+    const official = R.officialLeadPct([0, 10, 30], [1, 2], g.points.length);
+    ok(Math.abs(last.leadPct[1] - official[1]) < 1e-9, '最終点は公式スコアのリードそのもの');
+    // 最大の形勢変化は「手」の変化(表示している平滑化後)から選び、終局行は含めない
     let moveMax = 0;
     for (let k = 1; k < ser.rows.length; k++) {
       if (ser.rows[k].isFinal) continue;
       for (const p of [1, 2]) {
-        if (ser.rows[k - 1].leadPct[p] === undefined) continue;
-        moveMax = Math.max(moveMax, Math.abs((ser.rows[k].leadPct[p] ?? 0) - (ser.rows[k - 1].leadPct[p] ?? 0)));
+        const prev = (ser.rows[k - 1].smoothPct || ser.rows[k - 1].leadPct)[p];
+        const cur = (ser.rows[k].smoothPct || ser.rows[k].leadPct)[p];
+        if (prev === undefined || cur === undefined) continue;
+        moveMax = Math.max(moveMax, Math.abs(cur - prev));
       }
     }
     ok(!!ser.swing && Math.abs(Math.abs(ser.swing.delta) - moveMax) < 1e-9, '最大の形勢変化は手の変化から選ぶ(終局行を除く)');
+  }
+
+  // ---- 終局前の推定が公式スコアに一致する(死に石の自動判定 + 終盤補正) ----
+  // 実対局の終局間際の9路局面。終局時にページが選ぶ死に石と同じ石を検出でき、
+  // 最終手の推定値が公式スコアのリードに一致することを確認する。
+  {
+    const g = R.buildGeometry(9);
+    const pre = [0,1,0,1,1,0,0,1,1,2,2,1,1,0,1,1,2,2,1,0,1,1,1,2,0,0,0,0,0,2,1,2,2,0,2,0,0,2,2,1,2,2,2,2,1,2,1,2,0,2,2,1,1,2,2,2,0,1,2,2,2];
+    const scores = [0, 38, 23];
+    const dead = R.deadStonesForEval(pre, g, 2, true).sort((a, b) => a - b);
+    ok(dead.length === 6 && dead.join(',') === '29,37,38,43,45,50', '死に石を終局時の自動判定と同じ6石で検出(公式スコアと同条件)');
+    // 13手ぶんの局面(同盤面)+ 終局確定行。終局までの残り手数で終盤補正が入る。
+    const positions = [];
+    for (let i = 0; i < 14; i++) positions.push({ board: pre.slice(), last: -1, passes: 0, out: [false, false, false], note: { kind: 'play', player: (i % 2) + 1, point: -1 }, ply: i, aiSeats: [], turn: 1 });
+    const clean = pre.map((v, i) => dead.includes(i) ? 0 : v);
+    positions.push({ board: clean, last: -1, passes: 0, out: [false, false, false], note: { kind: 'score', removed: dead, scores: scores.slice(), result: '1Pの勝ち (38点)' }, ply: 13, aiSeats: [], turn: 1 });
+    const ser = R.advantageSeries(positions, g, 2);
+    const rows = ser.rows;
+    let lm = rows.length - 1;
+    while (lm > 0 && rows[lm].isFinal) lm--;
+    const official = R.officialLeadPct(scores, [1, 2], g.points.length);
+    ok(rows[lm].dead === 6, '終局前の推定でも死に石6石を除外');
+    ok(Math.abs(rows[lm].leadPct[1] - official[1]) < 1e-6, '最終手の推定リードが公式スコアと一致(直前と最終がほぼ同じ)');
+    const last = rows[rows.length - 1];
+    ok(Math.abs(last.leadPct[1] - official[1]) < 1e-6, '終局行の値も公式スコアのリード');
+    ok(Math.abs(last.smoothPct[1] - rows[rows.length - 2].smoothPct[1]) < 1e-9, '終局の線が直前で急に飛ばない(連続している)');
+  }
+
+  // ---- 3人戦の死に石判定: 捕獲探索の手順までページの自動判定と一致する ----
+  // (連の列挙順が違うと捕獲探索の結果が変わるため、ページの group() と同じ発見順で返す)
+  {
+    const g = R.buildGeometry(9);
+    const b3 = [1,1,1,1,1,2,2,1,2,0,2,1,2,1,2,0,2,2,1,2,2,2,0,2,2,0,0,2,2,2,2,1,2,2,1,0,1,1,1,1,1,2,2,2,1,1,1,1,2,2,1,1,1,2,1,0,1,1,1,2,2];
+    const dead3 = R.deadStonesForEval(b3, g, 3, true);
+    ok(dead3.length === 43, '3人戦でも終局時の自動判定と同じ43石を死として検出');
   }
 
   // ---- 投了終局: 勝者だけが最終行に残り、投了した席の線は投了時点で切れる ----

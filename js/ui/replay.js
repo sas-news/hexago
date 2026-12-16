@@ -785,8 +785,10 @@
     g.fillStyle = t.panel; g.fill();
     g.strokeStyle = t.panelBorder; g.lineWidth = 1.5; g.stroke();
 
+    // グラフはリプレイ画面と同じ平滑化後の値を使う(生の値は地の出入りで揺れるため)
+    const graphPct = row => row.smoothPct || row.leadPct;
     let maxAbs = 1;
-    for (const row of series.rows) for (const k of Object.keys(row.leadPct)) maxAbs = Math.max(maxAbs, Math.abs(row.leadPct[k]));
+    for (const row of series.rows) for (const k of Object.keys(graphPct(row))) maxAbs = Math.max(maxAbs, Math.abs(graphPct(row)[k]));
     const rows = series.rows;
     const yy = v => gy + gh / 2 - (v / maxAbs) * (gh / 2 - 6);
     const xx = i => gx + (rows.length <= 1 ? gw / 2 : (i / (rows.length - 1)) * gw);
@@ -798,7 +800,7 @@
       g.beginPath();
       let started = false;
       for (let k = 0; k < rows.length; k++) {
-        const v = rows[k].leadPct[p];
+        const v = graphPct(rows[k])[p];
         if (typeof v !== 'number' || !isFinite(v)) { started = false; continue; }
         if (!started) { g.moveTo(xx(k), yy(v)); started = true; } else g.lineTo(xx(k), yy(v));
       }

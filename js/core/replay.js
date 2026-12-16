@@ -32,12 +32,13 @@
   function isMoveEvent(event) { return !!event && MOVE_TYPES.includes(event.type); }
 
   function groupOn(board, geo, i) {
-    const color = board[i], seen = new Set([i]), stack = [i], list = [];
+    const color = board[i], seen = new Set([i]), stack = [i];
     while (stack.length) {
-      const x = stack.pop(); list.push(x);
+      const x = stack.pop();
       for (const n of geo.NB[x]) if (board[n] === color && !seen.has(n)) { seen.add(n); stack.push(n); }
     }
-    return list;
+    // ページの group() と同じ「発見順」で返す(捕獲探索の手順をページと一致させるため)
+    return [...seen];
   }
 
   function libertiesOfGroup(board, geo, list) {
@@ -125,6 +126,100 @@
     return 0.12 + 0.88 * Math.pow(Math.min(1, Math.max(0, filled)), 0.75);
   }
 
+  // ===== 死に石の自動判定(優勢度用) =====
+  // 終局時にページが使う detectDeadStonesSmart(js/core/rules.js)と同じ条件で
+  // その時点の「取られる石」を推定する。優勢度はこれを盤面から除いて評価するので、
+  // 終盤の推定が公式スコア(死に石を除いた地+石)に近づく。
+  function regionIdsOf(board, geo) {
+    const regions = emptyRegions(board, geo);
+    const id = new Array(board.length).fill(-1);
+    for (let k = 0; k < regions.length; k++) for (const i of regions[k].points) id[i] = k;
+    return { regions, id };
+  }
+
+  // 二眼カウント(ページ countEyes と同じ)。すべての隣が自色の空点だけを眼と数える。
+  function countEyes(board, geo, list, color) {
+    const own = new Set(list), eyes = new Set();
+    for (const x of list) for (const n of geo.NB[x]) {
+      if (board[n] || eyes.has(n)) continue;
+      const around = geo.NB[n];
+      if (around.length >= 3 && around.every(y => board[y] === color || own.has(y))) eyes.add(n);
+    }
+    return eyes.size;
+  }
+
+  // 敵が交互に埋めて本当に取れるか(セキ・二眼は生き)。局所の捕獲探索。
+  function canEnemyCaptureGroup(board, geo, group0, color, playerCount) {
+    let b = board.slice();
+    let grp = group0.slice();
+    if (!grp.length || !b[grp[0]]) return false;
+    for (let step = 0; step < 64; step++) {
+      const libs = new Set();
+      for (const s of grp) for (const n of geo.NB[s]) if (!b[n]) libs.add(n);
+      if (!libs.size) return true;
+      let moved = false;
+      const order = [];
+      for (let c = 1; c <= playerCount; c++) if (c !== color) order.push(c);
+      for (const l of [...libs]) {
+        // その呼吸点の周りにいる敵色を優先し、いなければ他の敵色も試す
+        const near = [];
+        for (const n of geo.NB[l]) if (b[n] && b[n] !== color && !near.includes(b[n])) near.push(b[n]);
+        for (const c of order) if (!near.includes(c)) near.push(c);
+        for (const enemy of near) {
+          const res = simulateOnBoard(b, geo, l, enemy);
+          if (!res) continue;
+          b = res.a;
+          if (!b[grp[0]]) return true;
+          grp = groupOn(b, geo, grp[0]);
+          moved = true;
+          break;
+        }
+        if (moved) break;
+      }
+      if (!moved) return false; // どの敵も埋められない = 生き(セキ含む)
+    }
+    return false;
+  }
+
+  // 優勢度用の死に石リスト。盤面が十分埋まるまでは(精度・速度のため)判定しない。
+  // force=true は「終局直前なので埋まり具合に関係なく判定する」場合。
+  function deadStonesForEval(board, geo, playerCount, force) {
+    let stones = 0;
+    for (const v of board) if (v) stones++;
+    const filled = stones / Math.max(1, board.length);
+    if (!force && filled < 0.45) return [];
+    const { regions, id } = regionIdsOf(board, geo);
+    const seen = new Set(), dead = [];
+    for (let i = 0; i < board.length; i++) {
+      if (!board[i] || seen.has(i)) continue;
+      const color = board[i];
+      const g = groupOn(board, geo, i);
+      g.forEach(x => seen.add(x));
+      if (countEyes(board, geo, g, color) >= 2) continue; // 二眼は無条件で生き
+      const libs = new Set();
+      for (const x of g) for (const n of geo.NB[x]) if (!board[n]) libs.add(n);
+      if (!libs.size) continue;
+      // 呼吸点がすべて「敵の色だけに囲まれた小さな空間」にある連だけを候補にする
+      let enclosed = true;
+      for (const l of libs) {
+        const reg = regions[id[l]];
+        if (!reg) { enclosed = false; break; }
+        if (!reg.cols.some(c => c !== color)) { enclosed = false; break; }
+        if (reg.size > Math.max(6, g.length * 2 + 2)) { enclosed = false; break; }
+      }
+      if (!enclosed) continue;
+      if (canEnemyCaptureGroup(board, geo, g, color, playerCount)) dead.push(...g);
+    }
+    return [...new Set(dead)];
+  }
+
+  // 盤面から死に石を除いたコピーを作る(評価用)。
+  function boardWithoutDead(board, dead) {
+    if (!dead || !dead.length) return board;
+    const set = new Set(dead);
+    return board.map((v, i) => (v && set.has(i)) ? 0 : v);
+  }
+
   const EPS = 1e-9;
   // 局面の「優劣」。0 = 互角、±1 = 完全に支配。
   //
@@ -141,20 +236,26 @@
   //   - 争点(複数色が接する空間)は接する石の数で按分 = 模様・勢力の取り合い
   //   - アタリの連は取られる可能性として減点
   //   - 盤が埋まるほど、未確定分が減って確定分の差が効いてくる
-  function advantageOf(board, geo, playerCount, out) {
+  // options.dead   : 評価から除く死に石(終局時に取られる石)
+  // options.settle : 0..1。終盤に向けて「確定地をそのまま地として数える」度合い。
+  //                  1 に近づくと公式スコア(地+石、争点は中立)と同じ見方になる。
+  function advantageOf(board, geo, playerCount, out, options) {
     const active = Array.from({ length: playerCount }, (_, i) => i + 1).filter(p => !(out && out[p]));
     const raw = Array(playerCount + 1).fill(0);
     if (active.length <= 1) return { values: active.map(() => 1), raw, active };
 
+    const dead = options && options.dead ? options.dead : null;
+    const settle = options && typeof options.settle === 'number' ? Math.max(0, Math.min(1, options.settle)) : 0;
+    const b = boardWithoutDead(board, dead);
     const total = Math.max(1, board.length);
-    const w = contestedWeight(board, geo);
-    board.forEach(v => { if (v) raw[v]++; });
+    const w = contestedWeight(b, geo);
+    b.forEach(v => { if (v) raw[v]++; });
 
     // 未確定の空点は出場者で等分した「持ち分」
     const base = 1 / active.length;
     active.forEach(p => { raw[p] += 0; });
 
-    for (const reg of emptyRegions(board, geo)) {
+    for (const reg of emptyRegions(b, geo)) {
       if (reg.cols.length === 1) {
         const c = reg.cols[0];
         const enclosed = 1 / (1 + Math.max(0, reg.size - 5) / 3);
@@ -162,28 +263,33 @@
         // ただし領域が小さいほど少しで満点になり、1点の地が出入りするたびに
         // 数%動いてしまうため、証拠の効きを緩めにする(下限側を持ち上げる)。
         const borders = new Set();
-        for (const i of reg.points) for (const n of geo.NB[i]) if (board[n] === c) borders.add(n);
+        for (const i of reg.points) for (const n of geo.NB[i]) if (b[n] === c) borders.add(n);
         const evidence = 0.5 + 0.5 * Math.min(1, borders.size / 4);
-        const trust = Math.max(0, Math.min(1, enclosed * evidence * (0.35 + 0.65 * w)));
+        const baseTrust = Math.max(0, Math.min(1, enclosed * evidence * (0.35 + 0.65 * w)));
+        // 終盤は確定地をそのまま数える(settle=1 で公式スコアと同じ扱い)
+        const trust = baseTrust + (1 - baseTrust) * settle;
         raw[c] += reg.size * trust;
         const unclaimed = reg.size * (1 - trust);
         active.forEach(p => { raw[p] += unclaimed * base; });
       } else if (reg.cols.length > 1) {
         const touch = reg.cols.map(() => 0);
-        for (const i of reg.points) for (const n of geo.NB[i]) if (board[n]) touch[reg.cols.indexOf(board[n])]++;
-        const sum = touch.reduce((a, b) => a + b, 0);
+        for (const i of reg.points) for (const n of geo.NB[i]) if (b[n]) touch[reg.cols.indexOf(b[n])]++;
+        const sum = touch.reduce((a, b2) => a + b2, 0);
         // 争点のうち「有利な側が将来取る」分だけ実勢力として加点し、
-        // 残りはまだ誰のものでもないので等分
-        const claimed = Math.min(1, w);
+        // 残りはまだ誰のものでもないので等分。
+        // 終盤は争点を誰の地にもせず中立に戻す(公式スコアと同じ)。
+        const claimed = Math.min(1, w) * (1 - settle);
         if (sum > 0) reg.cols.forEach((c, k) => { raw[c] += reg.size * claimed * (touch[k] / sum); });
         active.forEach(p => { raw[p] += reg.size * (1 - claimed) * base; });
       }
     }
 
-    const weak = weakStoneLoss(board, geo);
-    const held = active.map(p => Math.max(0, raw[p] - (weak.get(p) || 0)));
+    // アタリの減点は「まだ確定していない」ための保険。終盤(settle→1)は
+    // 死に石として除いた分だけを見るので、残った石は公式スコアと同じくそのまま数える。
+    const weak = weakStoneLoss(b, geo);
+    const held = active.map(p => Math.max(0, raw[p] - (weak.get(p) || 0) * (1 - settle)));
     // 総面積で正規化(0..1)。合計はおおよそ 1 になる
-    return { values: held.map(v => v / total), raw, active };
+    return { values: held.map(v => v / total), raw, active, dead: dead || null };
   }
 
   // 優勢度(2人戦は +x / -x の対称線、多人数は平均との差)。
@@ -215,9 +321,8 @@
     return out;
   }
 
-  // 直近数手(終局確定行を除く)の形勢の振幅。グラフの目盛りの基準に使う。
-  // 平滑化後の値があればそちらを使う(平滑化前の生値は1手の上下動が大きく、
-  // 目盛りの基準にするとグラフが急に拡大することがある)。
+  // 直近数手(終局確定行を除く)の形勢の振幅。投了終局の最終点に使う。
+  // 平滑化後の値があればそちらを使う(平滑化前の生値は1手の上下動が大きい)。
   // 最低1%は確保し、終盤に形勢が動いていない対局でも勝敗の差が見えるようにする。
   function recentLeadAmplitude(rows, active, recent) {
     const RECENT = recent || 6;
@@ -232,23 +337,6 @@
       }
     }
     return amp;
-  }
-
-  // 最終点(公式結果)の値。順位は公式スコアと必ず一致させる一方で、
-  // グラフの目盛り(直近数手の振幅)を大きく超えないよう全員を同じ比率で縮小する。
-  // 正の比率での拡大縮小は順位も同点も変えない。
-  function fitFinalLeadPct(rows, target, active) {
-    const out = {};
-    let maxTarget = 0;
-    for (const p of active) {
-      const v = target[p];
-      if (typeof v === 'number' && isFinite(v)) maxTarget = Math.max(maxTarget, Math.abs(v));
-    }
-    if (!(maxTarget > 0)) { for (const p of active) out[p] = 0; return out; }
-    const amp = recentLeadAmplitude(rows, active);
-    const scale = maxTarget > amp ? amp / maxTarget : 1;
-    for (const p of active) out[p] = target[p] * scale;
-    return out;
   }
 
   // 棋譜レコード → 手数ごとの局面リスト(先頭 = 初期局面)。
@@ -343,47 +431,104 @@
     });
   }
 
+  // 終局までの残り手数がこれ以下になったら「終盤」として地の確定度を上げる
+  const CLOSING_PLIES = 10;
+
   function advantageSeries(positions, geo, playerCount, names) {
     const rows = [];
     const allPlayers = Array.from({ length: playerCount }, (_, i) => i + 1);
     const lastPosIndex = positions.length - 1;
+    const lastPos = positions[lastPosIndex];
+    const lastActive = allPlayers.filter(p => !lastPos.out[p]);
+    // 終局(公式スコア or 投了)まで含む完全な棋譜か。不完全な棋譜では終盤補正をしない。
+    const hasResult = !!(lastPos.note && (
+      (lastPos.note.kind === 'score' && lastPos.note.scores) ||
+      (lastPos.note.kind === 'resign' && lastActive.length === 1)
+    ));
+    // 最後の「手」の局面。score イベントは手数を増やさないので、その前が最終局面。
+    let endBoardIndex = lastPosIndex;
+    while (endBoardIndex > 0 && positions[endBoardIndex].note && positions[endBoardIndex].note.kind === 'score') endBoardIndex--;
+    // 終盤補正を始める手数。短い対局で序盤から「確定地」扱いにならないよう、
+    // 全体の1/4(4〜10手)に収める。
+    const closingPlies = Math.max(4, Math.min(CLOSING_PLIES, Math.round(endBoardIndex * 0.25)));
+    const total = geo.points.length;
+
+    // --- 1) 各局面の終盤情報と死に石(生の判定)を先に求める ---
+    //     死に石は1手ごとに判定が揺れることがあるので、次の工程で時間方向に安定化する。
+    const info = [];
     for (let posIndex = 0; posIndex < positions.length; posIndex++) {
       const pos = positions[posIndex];
       const finalScores = pos.note && pos.note.kind === 'score' && pos.note.scores ? pos.note.scores : null;
       const active = allPlayers.filter(p => !pos.out[p]);
-      const adv = advantageOf(pos.board, geo, playerCount, pos.out);
-      const evals = Array(playerCount + 1).fill(0);
       const isLastPos = posIndex === lastPosIndex;
-      // 投了で終わった対局: 残った1席が勝ち。最終点を勝者だけの正の値にして、
-      // 投了した席の線は投了時点で切る(過去の値を引きずらない)。
       const finalResign = !!(isLastPos && pos.note && pos.note.kind === 'resign' && active.length === 1);
+      // 終盤に向けた「地の確定度」。終局までの残り手数と盤面の埋まり具合から決める。
+      //   1 に近づくと、一色に囲まれた空点をそのまま地として数え、
+      //   争点(複数色に接する空点)は誰の地にもしない = 公式スコアと同じ見方になる。
+      const distance = hasResult ? Math.max(0, endBoardIndex - posIndex) : Infinity;
+      const closing = (hasResult && endBoardIndex >= 12)
+        ? Math.max(0, Math.min(1, (closingPlies - distance) / closingPlies))
+        : 0;
+      // 終局直前は埋まり具合に関係なく死に石を判定する
+      const dead = finalScores ? [] : deadStonesForEval(pos.board, geo, playerCount, closing >= 0.5);
+      const deadSet = new Set(dead);
+      let aliveStones = 0;
+      for (let i = 0; i < pos.board.length; i++) if (pos.board[i] && !deadSet.has(i)) aliveStones++;
+      const fill = aliveStones / Math.max(1, total);
+      const fillSettle = Math.max(0, Math.min(1, (fill - 0.4) / 0.35));
+      info.push({ finalScores, active, isLastPos, finalResign, distance, closing, dead, settle: Math.max(fillSettle, closing) });
+    }
+
+    // --- 2) 死に石の判定を時間方向に安定化する ---
+    //     前後2手(5局面)のうち3局以上で死と判定された石だけを採用する。
+    //     単発の判定ブレでグラフが跳ねるのを防ぐ。終局直前は判定をそのまま使う
+    //     (最終局面の推定値を公式スコアに一致させるため)。
+    const DEAD_WINDOW = 2, DEAD_VOTES = 3;
+    const stableDead = info.map((inf, i) => {
+      if (inf.finalScores || inf.closing >= 0.9) return inf.dead;
+      const votes = new Map();
+      for (let k = Math.max(0, i - DEAD_WINDOW); k <= Math.min(info.length - 1, i + DEAD_WINDOW); k++) {
+        for (const x of info[k].dead) votes.set(x, (votes.get(x) || 0) + 1);
+      }
+      const board = positions[i].board, out = [];
+      for (const [x, v] of votes) if (board[x] && v >= DEAD_VOTES) out.push(x);
+      return out;
+    });
+
+    // --- 3) 各局面の形勢を評価する ---
+    for (let posIndex = 0; posIndex < positions.length; posIndex++) {
+      const pos = positions[posIndex];
+      const inf = info[posIndex];
+      const { finalScores, active, finalResign, closing, settle } = inf;
+      const dead = stableDead[posIndex];
+      const deadSet = new Set(dead);
+      const evals = Array(playerCount + 1).fill(0);
+      const cleaned = boardWithoutDead(pos.board, dead);
+      const adv = advantageOf(pos.board, geo, playerCount, pos.out, { dead, settle });
+      const area = areaScores(cleaned, geo, playerCount);
+
       let lead = {}, leadPct = {};
-      let officialTarget = null, finalWinner = null;
+      let finalWinner = null;
       if (finalScores) {
-        // 終局(score イベント)は「死に石を取り除いただけ」の局面で、打った手ではない。
-        // ここで盤面から形勢を計算し直すと、死に石を除いたぶん評価が跳ねてしまう
-        // (勝者が石を失って有利になる、といった不自然な動き)。
-        // そこで最終点は公式スコア(勝敗の確定値)から作る。
-        // これによりグラフの終端の順位は必ず結果と一致する。
-        // 目盛りが急に拡大しないよう、値は平滑化後の直近の振幅に収める(下の最終行の処理)。
+        // 終局(score イベント)の最終点は公式スコアから作る(順位は必ず結果と一致)。
+        // ここまでの形勢も死に石と終盤の確定地を織り込んで評価しているので、
+        // 直前の推定値と公式スコアはほぼ同じ値になる。
         for (let p = 1; p <= playerCount; p++) { evals[p] = Math.max(0, Number(finalScores[p]) || 0); }
-        officialTarget = officialLeadPct(finalScores, active, geo.points.length);
-        for (const p of active) { lead[p] = officialTarget[p] / 100; leadPct[p] = officialTarget[p]; }
+        const target = officialLeadPct(finalScores, active, total);
+        for (const p of active) { lead[p] = target[p] / 100; leadPct[p] = target[p]; }
       } else if (finalResign) {
         // 投了で終わった対局: 残った1席が勝ち。値は平滑化後に決める
         // (勝者が上に来ることだけを保証する)。
         finalWinner = active[0];
         lead[finalWinner] = 0; leadPct[finalWinner] = 0;
       } else {
-        const area = areaScores(pos.board, geo, playerCount);
         for (let p = 1; p <= playerCount; p++) if (!pos.out[p]) evals[p] = Math.round(area[p] * 10) / 10;
         const lv = leadValues(adv);
         active.forEach((p, k) => { lead[p] = lv.lead[k]; leadPct[p] = lv.leadPct[k]; });
       }
-      const area = areaScores(pos.board, geo, playerCount);
       // 地と石の内訳(整数)。地は「空点のうち按分でその色に入る量」を四捨五入したもの。
       const stones = Array(playerCount + 1).fill(0), terr = Array(playerCount + 1).fill(0);
-      pos.board.forEach(v => { if (v) stones[v]++; });
+      for (let i = 0; i < pos.board.length; i++) { const v = pos.board[i]; if (v && !deadSet.has(i)) stones[v]++; }
       for (let p = 1; p <= playerCount; p++) terr[p] = Math.max(0, Math.round(area[p] - stones[p]));
       // 終局の公式スコアがあればそちらを優先(死に石除去後の最終値)
       const useOfficial = !!(finalScores && !pos.out.some(() => false));
@@ -391,9 +536,9 @@
       if (useOfficial) {
         breakdown = Array(playerCount + 1).fill(null);
         for (let p = 1; p <= playerCount; p++) {
-          const total = Math.max(0, Number(finalScores[p]) || 0);
+          const totalSc = Math.max(0, Number(finalScores[p]) || 0);
           const st = stones[p];
-          breakdown[p] = { terr: Math.max(0, total - st), stones: st, total, official: true };
+          breakdown[p] = { terr: Math.max(0, totalSc - st), stones: st, total: totalSc, official: true };
         }
       } else {
         breakdown = Array(playerCount + 1).fill(null);
@@ -402,40 +547,55 @@
           breakdown[p] = { terr: terr[p], stones: stones[p], total: terr[p] + stones[p], official: false };
         }
       }
-      rows.push({ ply: pos.ply, kind: pos.note ? pos.note.kind : 'start', event: pos.note, evals, score: breakdown, lead, leadPct, out: pos.out.slice(), aiSeats: (pos.aiSeats || []).slice(), isFinal: !!(finalScores || finalResign), officialTarget, finalWinner });
+      rows.push({ ply: pos.ply, kind: pos.note ? pos.note.kind : 'start', event: pos.note, evals, score: breakdown, lead, leadPct, out: pos.out.slice(), aiSeats: (pos.aiSeats || []).slice(), isFinal: !!(finalScores || finalResign), finalWinner, dead: dead.length, closing });
     }
     // 平滑化した系列。この形勢は「感で出している目安」なので、地の1点が
     // 出入りしただけで数%跳ねると不自然に見える。前後数手の移動平均でなじませる。
     // 生の値は rows[].leadPct にそのまま残す(凡例・判定用)。
-    smoothLeadPct(rows);
-    // 最終行の値は平滑化後の目盛りに合わせて決める。
-    // 公式結果の順位を保ったまま全員を同じ比率で縮小するので、
-    // 順位は結果と一致し、目盛りは直近の形勢から急に拡大しない。
+    // 平滑化の幅は対局の長さに合わせる(短い棋譜で全部同じ値に潰れないように)
+    const smoothRadius = Math.max(2, Math.min(6, Math.floor((rows.length - 1) / 8)));
+    smoothLeadPct(rows, smoothRadius);
+    // 投了終局の最終点: 残った勝者が上に来るよう、直近の形勢の振幅の正の値を置く。
     for (const row of rows) {
-      if (!row.isFinal) continue;
-      if (row.officialTarget) {
-        const active = allPlayers.filter(p => !row.out[p]);
-        const pct = fitFinalLeadPct(rows, row.officialTarget, active);
-        row.lead = {}; row.leadPct = pct;
-        for (const p of active) row.lead[p] = pct[p] / 100;
-        row.smoothPct = Object.assign({}, pct);
-      } else if (row.finalWinner) {
-        const amp = recentLeadAmplitude(rows, allPlayers);
-        row.lead = {}; row.leadPct = {}; row.smoothPct = {};
-        row.lead[row.finalWinner] = amp / 100;
-        row.leadPct[row.finalWinner] = amp;
-        row.smoothPct[row.finalWinner] = amp;
+      if (!row.isFinal || !row.finalWinner) continue;
+      const amp = recentLeadAmplitude(rows, allPlayers);
+      row.lead = {}; row.leadPct = {}; row.smoothPct = {};
+      row.lead[row.finalWinner] = amp / 100;
+      row.leadPct[row.finalWinner] = amp;
+      row.smoothPct[row.finalWinner] = amp;
+    }
+    // 終局直前は移動平均のぶん表示が遅れる。終盤補正(closing)の範囲だけ、
+    // 最後の数点を結果へなじませて最終点で線が急に飛ばないようにする。
+    // (評価自体は死に石と終盤の確定地で結果に一致している)
+    const finalRow = rows[rows.length - 1];
+    if (finalRow && finalRow.isFinal && finalRow.leadPct && endBoardIndex >= 12) {
+      for (let d = 0; d <= closingPlies; d++) {
+        const k = endBoardIndex - d;
+        if (k < 0) break;
+        const row = rows[k];
+        if (!row || row.isFinal || !row.smoothPct) continue;
+        const w = typeof row.closing === 'number' ? Math.max(0, Math.min(1, row.closing)) : 0;
+        if (!(w > 0)) continue;
+        for (const key of Object.keys(finalRow.leadPct)) {
+          const p = +key;
+          const base = row.smoothPct[p];
+          if (typeof base !== 'number' || !isFinite(base)) continue;
+          row.smoothPct[p] = base + (finalRow.leadPct[p] - base) * w;
+        }
       }
     }
-    // 最大の形勢変化は「手」の単位で見る。終局確定行は結果そのものなので除く
-    // (含めると、結果と推定のズレが「最大の形勢変化」として表示されてしまう)。
+    // 最大の形勢変化は「手」の単位で、グラフに表示している平滑化後の値から選ぶ
+    // (生の値は死に石判定の揺れで大きく動くことがあり、見えている線と食い違うため)。
+    // 終局確定行は結果そのものなので除く。
     let swing = null;
     for (let k = 1; k < rows.length; k++) {
       if (rows[k].isFinal) continue;
-      for (const key of Object.keys(rows[k].leadPct)) {
+      for (const key of Object.keys(rows[k].smoothPct || rows[k].leadPct)) {
         const p = +key;
-        if (rows[k - 1].leadPct[p] === undefined) continue; // 投了で抜けた席は比較しない
-        const delta = (rows[k].leadPct[p] ?? 0) - (rows[k - 1].leadPct[p] ?? 0);
+        const prevSrc = rows[k - 1].smoothPct || rows[k - 1].leadPct;
+        const rowSrc = rows[k].smoothPct || rows[k].leadPct;
+        if (prevSrc[p] === undefined || rowSrc[p] === undefined) continue; // 投了で抜けた席は比較しない
+        const delta = rowSrc[p] - prevSrc[p];
         if (!swing || Math.abs(delta) > Math.abs(swing.delta)) swing = { ply: rows[k].ply, player: p, delta };
       }
     }
@@ -594,5 +754,5 @@
     return { record, size, playerCount, names };
   }
 
-  return { version: 1, buildGeometry, isMoveEvent, replayPositions, simulateOnBoard, emptyRegions, areaScores, contestedWeight, advantageOf, leadValues, weakStoneLoss, advantageSeries, drawBoard, SHARE_VERSION, toSharePayload, encodeShare, decodeShare };
+  return { version: 1, buildGeometry, isMoveEvent, replayPositions, simulateOnBoard, emptyRegions, areaScores, contestedWeight, advantageOf, leadValues, weakStoneLoss, advantageSeries, deadStonesForEval, officialLeadPct, drawBoard, SHARE_VERSION, toSharePayload, encodeShare, decodeShare };
 });
