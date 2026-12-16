@@ -466,17 +466,14 @@
       //   1 に近づくと、一色に囲まれた空点をそのまま地として数え、
       //   争点(複数色に接する空点)は誰の地にもしない = 公式スコアと同じ見方になる。
       const distance = hasResult ? Math.max(0, endBoardIndex - posIndex) : Infinity;
-      const closing = (hasResult && endBoardIndex >= 12)
+      const closing = (hasResult && endBoardIndex >= 8)
         ? Math.max(0, Math.min(1, (closingPlies - distance) / closingPlies))
         : 0;
-      // 終局直前は埋まり具合に関係なく死に石を判定する
-      const dead = finalScores ? [] : deadStonesForEval(pos.board, geo, playerCount, closing >= 0.5);
-      const deadSet = new Set(dead);
-      let aliveStones = 0;
-      for (let i = 0; i < pos.board.length; i++) if (pos.board[i] && !deadSet.has(i)) aliveStones++;
-      const fill = aliveStones / Math.max(1, total);
-      const fillSettle = Math.max(0, Math.min(1, (fill - 0.4) / 0.35));
-      info.push({ finalScores, active, isLastPos, finalResign, distance, closing, dead, settle: Math.max(fillSettle, closing) });
+      // 死に石の判定は終局直前(終盤補正の範囲)だけ行う。
+      // 中盤に終局時の判定を先取りすると「今は取れるが所有者が逃げられる石」まで
+      // 死と数えてしまい、実際の形勢と大きくずれるため。
+      const dead = finalScores ? [] : (closing > 0 ? deadStonesForEval(pos.board, geo, playerCount, closing >= 0.5) : []);
+      info.push({ finalScores, active, isLastPos, finalResign, distance, closing, dead, settle: closing });
     }
 
     // --- 2) 死に石の判定を時間方向に安定化する ---
@@ -504,8 +501,11 @@
       const deadSet = new Set(dead);
       const evals = Array(playerCount + 1).fill(0);
       const cleaned = boardWithoutDead(pos.board, dead);
-      const adv = advantageOf(pos.board, geo, playerCount, pos.out, { dead, settle });
       const area = areaScores(cleaned, geo, playerCount);
+      // 死に石の影響も終盤補正の範囲でだけ徐々に効かせる
+      // (中盤は「今取れるが逃げられる石」を死と数えないため、影響ゼロから始める)
+      const adv = advantageOf(pos.board, geo, playerCount, pos.out, { settle });
+      const advDead = (dead.length && settle > 0) ? advantageOf(pos.board, geo, playerCount, pos.out, { dead, settle }) : null;
 
       let lead = {}, leadPct = {};
       let finalWinner = null;
@@ -524,7 +524,18 @@
       } else {
         for (let p = 1; p <= playerCount; p++) if (!pos.out[p]) evals[p] = Math.round(area[p] * 10) / 10;
         const lv = leadValues(adv);
-        active.forEach((p, k) => { lead[p] = lv.lead[k]; leadPct[p] = lv.leadPct[k]; });
+        if (advDead) {
+          // 死に石なしの評価と、死に石を除いた評価を終盤度合いで混ぜる
+          const lvDead = leadValues(advDead);
+          const k = Math.max(0, Math.min(1, settle));
+          active.forEach((p, idx) => {
+            const a = lv.leadPct[idx], b = lvDead.leadPct[idx];
+            const v = a + (b - a) * k;
+            lead[p] = v / 100; leadPct[p] = v;
+          });
+        } else {
+          active.forEach((p, k2) => { lead[p] = lv.lead[k2]; leadPct[p] = lv.leadPct[k2]; });
+        }
       }
       // 地と石の内訳(整数)。地は「空点のうち按分でその色に入る量」を四捨五入したもの。
       const stones = Array(playerCount + 1).fill(0), terr = Array(playerCount + 1).fill(0);
@@ -568,7 +579,7 @@
     // 最後の数点を結果へなじませて最終点で線が急に飛ばないようにする。
     // (評価自体は死に石と終盤の確定地で結果に一致している)
     const finalRow = rows[rows.length - 1];
-    if (finalRow && finalRow.isFinal && finalRow.leadPct && endBoardIndex >= 12) {
+    if (finalRow && finalRow.isFinal && finalRow.leadPct && endBoardIndex >= 8) {
       for (let d = 0; d <= closingPlies; d++) {
         const k = endBoardIndex - d;
         if (k < 0) break;

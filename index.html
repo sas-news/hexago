@@ -4379,16 +4379,11 @@ function resign() {
       const isLastPos = posIndex === lastPosIndex;
       const finalResign = !!(isLastPos && pos.note && pos.note.kind === 'resign' && active.length === 1);
       const distance = hasResult ? Math.max(0, endBoardIndex - posIndex) : Infinity;
-      const closing = (hasResult && endBoardIndex >= 12)
+      const closing = (hasResult && endBoardIndex >= 8)
         ? Math.max(0, Math.min(1, (closingPlies - distance) / closingPlies))
         : 0;
-      const dead = finalScores ? [] : deadStonesForEval(pos.board, geo, playerCount, closing >= 0.5);
-      const deadSet = new Set(dead);
-      let aliveStones = 0;
-      for (let i = 0; i < pos.board.length; i++) if (pos.board[i] && !deadSet.has(i)) aliveStones++;
-      const fill = aliveStones / Math.max(1, total);
-      const fillSettle = Math.max(0, Math.min(1, (fill - 0.4) / 0.35));
-      info.push({ finalScores, active, isLastPos, finalResign, distance, closing, dead, settle: Math.max(fillSettle, closing) });
+      const dead = finalScores ? [] : (closing > 0 ? deadStonesForEval(pos.board, geo, playerCount, closing >= 0.5) : []);
+      info.push({ finalScores, active, isLastPos, finalResign, distance, closing, dead, settle: closing });
     }
     const DEAD_WINDOW = 2, DEAD_VOTES = 3;
     const stableDead = info.map((inf, i) => {
@@ -4409,8 +4404,9 @@ function resign() {
       const deadSet = new Set(dead);
       const evals = Array(playerCount + 1).fill(0);
       const cleaned = boardWithoutDead(pos.board, dead);
-      const adv = advantageOf(pos.board, geo, playerCount, pos.out, { dead, settle });
       const area = areaScores(cleaned, geo, playerCount);
+      const adv = advantageOf(pos.board, geo, playerCount, pos.out, { settle });
+      const advDead = (dead.length && settle > 0) ? advantageOf(pos.board, geo, playerCount, pos.out, { dead, settle }) : null;
       let lead = {}, leadPct = {};
       let finalWinner = null;
       if (finalScores) {
@@ -4423,7 +4419,17 @@ function resign() {
       } else {
         for (let p = 1; p <= playerCount; p++) if (!pos.out[p]) evals[p] = Math.round(area[p] * 10) / 10;
         const lv = leadValues(adv);
-        active.forEach((p, k) => { lead[p] = lv.lead[k]; leadPct[p] = lv.leadPct[k]; });
+        if (advDead) {
+          const lvDead = leadValues(advDead);
+          const k = Math.max(0, Math.min(1, settle));
+          active.forEach((p, idx) => {
+            const a = lv.leadPct[idx], b = lvDead.leadPct[idx];
+            const v = a + (b - a) * k;
+            lead[p] = v / 100; leadPct[p] = v;
+          });
+        } else {
+          active.forEach((p, k2) => { lead[p] = lv.lead[k2]; leadPct[p] = lv.leadPct[k2]; });
+        }
       }
       const stones = Array(playerCount + 1).fill(0), terr = Array(playerCount + 1).fill(0);
       for (let i = 0; i < pos.board.length; i++) { const v = pos.board[i]; if (v && !deadSet.has(i)) stones[v]++; }
@@ -4457,7 +4463,7 @@ function resign() {
       row.smoothPct[row.finalWinner] = amp;
     }
     const finalRow = rows[rows.length - 1];
-    if (finalRow && finalRow.isFinal && finalRow.leadPct && endBoardIndex >= 12) {
+    if (finalRow && finalRow.isFinal && finalRow.leadPct && endBoardIndex >= 8) {
       for (let d = 0; d <= closingPlies; d++) {
         const k = endBoardIndex - d;
         if (k < 0) break;

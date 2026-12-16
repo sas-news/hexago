@@ -266,6 +266,10 @@ function buildScenario(record) {
     while (lm > 0 && rows[lm].isFinal) lm--;
     const official = R.officialLeadPct(scores, [1, 2], g.points.length);
     ok(rows[lm].dead === 6, '終局前の推定でも死に石6石を除外');
+    // 中盤は終局時の死に石判定を先取りしない(所有者が1〜2手で逃げられる石を死と数えない)
+    const oldLead = R.leadValues(R.advantageOf(pre, g, 2, null)).leadPct[0];
+    ok(rows[0].dead === 0, '中盤の局面では終局時の死に石判定を使わない');
+    ok(Math.abs(rows[0].leadPct[1] - oldLead) < 1e-9, '中盤の推定は従来の控えめな評価のまま');
     ok(Math.abs(rows[lm].leadPct[1] - official[1]) < 1e-6, '最終手の推定リードが公式スコアと一致(直前と最終がほぼ同じ)');
     const last = rows[rows.length - 1];
     ok(Math.abs(last.leadPct[1] - official[1]) < 1e-6, '終局行の値も公式スコアのリード');
