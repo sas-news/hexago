@@ -1,5 +1,5 @@
 // ===== モーダル共通: 背景クリック / Esc / 閉じるボタンで閉じる =====
-const MODAL_IDS = ['recordModal', 'setModal', 'undoModal', 'rulesModal', 'resModal', 'photoModal', 'shareModal'];
+const MODAL_IDS = ['recordModal', 'friendModal', 'setModal', 'undoModal', 'rulesModal', 'resModal', 'photoModal', 'shareModal'];
 function modalEl(id) { return document.getElementById(id); }
 function visibleModals() {
   return MODAL_IDS.map(modalEl).filter(el => el && !el.classList.contains('hidden'));

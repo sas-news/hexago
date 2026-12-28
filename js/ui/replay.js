@@ -475,7 +475,7 @@
   function modeIsOnline() { return typeof mode !== 'undefined' && mode === 'online'; }
 
   function closeAllModals() {
-    ['recordModal', 'setModal', 'undoModal', 'rulesModal', 'resModal', 'photoModal', 'shareModal'].forEach(id => {
+    ['recordModal', 'friendModal', 'setModal', 'undoModal', 'rulesModal', 'resModal', 'photoModal', 'shareModal'].forEach(id => {
       const el = $(id); if (el) el.classList.add('hidden');
     });
   }

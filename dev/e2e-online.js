@@ -56,116 +56,106 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   const server = await serve();
   const browser = await chromium.launch({ headless: true });
   const url = `http://127.0.0.1:${PORT}/index.html`;
-  const room = 'HEX' + (Date.now() % 100000);
   const errors = [];
 
-  const host = await browser.newPage({ viewport: { width: 900, height: 1100 } });
-  const guest = await browser.newPage({ viewport: { width: 900, height: 1100 } });
-  for (const [name, p] of [['host', host], ['guest', guest]]) {
+  const newPage = async (name, hash) => {
+    const p = await browser.newPage({ viewport: { width: 420, height: 900 } });
     p.on('pageerror', e => errors.push(name + ': ' + String(e && e.message || e)));
     p.on('console', m => { if (m.type() === 'error') errors.push(name + ': ' + m.text()); });
-  }
-
-  await host.goto(url, { waitUntil: 'load', timeout: 45000 });
-  await guest.goto(url, { waitUntil: 'load', timeout: 45000 });
-  for (const p of [host, guest]) {
+    p.on('dialog', d => d.accept());
+    await p.goto(url + (hash || ''), { waitUntil: 'load', timeout: 45000 });
     await p.waitForFunction(() => !!window.__hexagoDebug, null, { timeout: 15000 });
-    await p.evaluate(() => { const m = document.getElementById('setModal'); if (m) m.classList.remove('hidden'); });
-  }
+    return p;
+  };
+  const until = (p, fn, arg, timeout) => p.waitForFunction(fn, arg, { timeout: timeout || 12000 }).then(() => true).catch(() => false);
+  const names = p => p.evaluate(() => [...document.querySelectorAll('#roomSeatBtns > div > span:nth-child(2)')].map(e => e.textContent));
+  const stones = p => p.evaluate(() => G.board.filter(Boolean).length);
+  const same = async (...ps) => new Set(await Promise.all(ps.map(p => p.evaluate(() => JSON.stringify([G.board, G.turn, G.phase]))))).size === 1;
 
-  // host: online mode + create room
-  await host.evaluate(r => {
-    document.querySelector('#modeBtns [data-v="online"]').click();
-    document.getElementById('hostNickname').value = 'host';
-    document.getElementById('hostRoomId').value = r;
+  // ---- 初めて開いた人: 設定なしですぐ打てる ----
+  const host = await newPage('host');
+  const first = await host.evaluate(() => ({ modal: MODAL_IDS.some(id => !document.getElementById(id).classList.contains('hidden')), mine: mine(), phase: G.phase, seats: seats.slice(1, 4).join() }));
+  check('first visit is playable at once', !first.modal && first.mine && first.phase === 'playing' && first.seats === 'human,ai,ai', JSON.stringify(first));
+
+  // ---- 部屋を作る ----
+  await host.evaluate(() => {
+    document.getElementById('btnFriends').click();
+    document.getElementById('nickIn').value = 'たろう';
     document.getElementById('btnCreate').click();
-  }, room);
-  const hostReady = await host.waitForFunction(() => {
-    const d = window.__hexagoDebug;
-    const st = d && d.state();
-    return st && st.mode === 'online' && document.getElementById('roomSt').textContent.includes('ルームID');
-  }, null, { timeout: 25000 }).then(() => true).catch(() => false);
-  check('host created room via PeerJS', hostReady, 'room=' + room);
+  });
+  const hostReady = await until(host, () => roomOpened, null, 25000);
   if (!hostReady) {
     console.log('SKIP: PeerJS cloud did not connect (network blocked?)');
     await browser.close(); server.close(); process.exit(0);
   }
+  const invite = await host.evaluate(() => document.getElementById('inviteUrl').value);
+  const code = await host.evaluate(() => roomCode);
+  check('host gets a room code, an invite link and seat 1', /^[A-Z2-9]{6}$/.test(code) && invite.endsWith('#r=' + code) && await host.evaluate(() => myRole === 1), invite);
 
-  // guest: online mode + join
-  await guest.evaluate(r => {
-    document.querySelector('#modeBtns [data-v="online"]').click();
-    document.querySelector('#boardViewToggle [data-board-view="participant"]').click();
-    document.getElementById('roomIn').value = r;
-    document.getElementById('nickIn').value = 'guest';
+  // ---- 招待リンクを開くだけで着席 ----
+  const guest = await newPage('guest', '#r=' + code);
+  check('guest is seated just by opening the link', await until(guest, () => myRole === 2, null, 25000));
+  check('invite is removed from the address bar', await guest.evaluate(() => location.hash === ''));
+  await guest.evaluate(() => { document.getElementById('roomNick').value = 'はなこ'; document.getElementById('btnRoomNick').click(); });
+  check('guest can rename in the lobby', await until(host, () => seatNicknames[2] === 'はなこ'));
+
+  // ---- 同じ名前の別人が来ても追い出されない ----
+  const third = await newPage('third');
+  await third.evaluate(c => {
+    document.getElementById('btnFriends').click();
+    document.getElementById('nickIn').value = 'はなこ'; document.getElementById('roomIn').value = 'https://example.com/#r=' + c;
     document.getElementById('btnJoin').click();
-  }, room);
-  const guestPooled = await guest.waitForFunction(() => {
-    const st = document.getElementById('roomSt').textContent;
-    return st.includes('ルームID') && document.querySelectorAll('#roomPool > *').length >= 1;
-  }, null, { timeout: 25000 }).then(() => true).catch(() => false);
-  check('guest joined and received snapshot', guestPooled);
-  const hostSawGuest = await host.waitForFunction(() => {
-    return [...document.querySelectorAll('#roomPool span')].some(el => el.textContent.includes('guest'));
-  }, null, { timeout: 15000 }).then(() => true).catch(() => false);
-  check('host sees guest in the room pool', hostSawGuest);
+  }, code);
+  check('same-name guest gets a separate seat and name', await until(third, () => myRole === 3) && await until(host, () => seatNicknames[3] === 'はなこ2') && await guest.evaluate(() => hostConn.open && myRole === 2), (await names(host)).join(' / '));
 
-  // host claims seat 1, guest claims seat 2
-  const hostSeat = await host.evaluate(() => {
-    const rows = [...document.querySelectorAll('#roomSeatBtns > div')];
-    const row = rows[0];
-    const btn = row && [...row.querySelectorAll('button')].find(b => b.textContent.includes('この席で参加'));
-    if (!btn) return false;
-    btn.click(); return true;
-  });
-  await sleep(800);
-  const guestSeat = await guest.evaluate(() => {
-    const rows = [...document.querySelectorAll('#roomSeatBtns > div')];
-    const row = rows[1] || rows[0];
-    const btn = row && [...row.querySelectorAll('button')].find(b => b.textContent.includes('この席で参加'));
-    if (!btn) return false;
-    btn.click(); return true;
-  });
-  await sleep(1200);
-  check('both players claimed a seat', hostSeat && guestSeat, 'host=' + hostSeat + ' guest=' + guestSeat);
+  // ---- 4人目で席が自動で増える ----
+  const fourth = await newPage('fourth', '#r=' + code);
+  check('a fourth guest grows the table', await until(fourth, () => myRole === 4) && await host.evaluate(() => playerCount === 4 && G.playerCount === 4));
+  await fourth.evaluate(() => document.getElementById('btnLeaveRoom').click());
+  check('leaving frees the seat and returns to a local game', await until(host, () => !seatOwners[4]) && await until(fourth, () => mode === 'local' && G.phase === 'playing' && mine()));
+  await host.evaluate(() => { document.querySelector('#roomSizeBtns [data-v="13"]').click(); document.querySelector('#roomSizeBtns [data-v="9"]').click(); document.querySelector('#roomCountBtns [data-count="3"]').click(); });
 
-  // host: 2 players, 9 board, weak AI, start a new game
-  await host.evaluate(() => {
-    document.querySelector('#playerCountBtns [data-count="2"]')?.click();
-    document.querySelector('#sizeBtns [data-v="9"]')?.click();
-    document.querySelector('#aiLevelBtns [data-ai="weak"]')?.click();
-    document.getElementById('btnNew').click();
-  });
-  await sleep(1000);
-  const started = await guest.waitForFunction(() => {
-    const st = window.__hexagoDebug.state();
-    return st.phase === 'playing' && st.seats.length >= 2;
-  }, null, { timeout: 10000 }).then(() => true).catch(() => false);
-  check('new game synchronized to guest', started);
+  // ---- 開始すると全員の待合室が閉じる ----
+  await host.evaluate(() => document.getElementById('btnRoomStart').click());
+  check('starting closes every lobby', await until(guest, () => G.phase === 'playing' && document.getElementById('friendModal').classList.contains('hidden')) && await until(third, () => G.phase === 'playing'));
+  await host.evaluate(() => window.__hexagoDebug.playMove(30));
+  check('guest is told it is their turn', await until(guest, () => document.getElementById('netBar').textContent === 'あなたの番です'));
+  await guest.evaluate(() => window.__hexagoDebug.playMove(20));
+  await until(host, () => G.turn === 3); await until(third, () => G.turn === 3);
+  check('moves reach everyone', await stones(host) === 2 && await same(host, guest, third));
 
-  // host (player 1) plays the centre point, guest must see it
-  const hostMove = await host.evaluate(() => {
-    const d = window.__hexagoDebug;
-    const st = d.state();
-    if (st.turn !== 1) return { ok: false, reason: 'not host turn: ' + st.turn };
-    return { ok: d.playMove(30), stones: d.state().board.filter(Boolean).length };
-  });
-  await sleep(1000);
-  const guestSynced = await guest.waitForFunction(() => window.__hexagoDebug.state().board.filter(Boolean).length >= 1, null, { timeout: 8000 }).then(() => true).catch(() => false);
-  check('host move synced to guest', hostMove.ok && guestSynced, JSON.stringify(hostMove));
+  // ---- 参加者の「1手戻る」 ----
+  await guest.evaluate(() => undo());
+  check('guest undo is applied for everyone', await until(host, () => G.turn === 2) && await until(guest, () => G.turn === 2) && await until(third, () => G.turn === 2) && await same(host, guest, third));
+  await guest.evaluate(() => window.__hexagoDebug.playMove(21));
+  await until(host, () => G.turn === 3); await until(third, () => G.turn === 3);
+  check('guest can play on after undo', await same(host, guest, third) && await host.evaluate(() => G.board[21] === 2 && !G.board[20]));
 
-  // turn 2 -> switch seat 2 to AI on the host; host AI plays and syncs
-  const seat2AI = await host.evaluate(() => {
-    const rows = [...document.querySelectorAll('#seatBtns > div')];
-    const row = rows[1];
-    const btn = row && [...row.querySelectorAll('button')].find(b => b.textContent.trim() === 'AI');
-    if (!btn) return false;
-    btn.click(); return true;
-  });
-  await sleep(300);
-  const aiMoved = await host.waitForFunction(() => window.__hexagoDebug.state().board.filter(Boolean).length >= 2, null, { timeout: 20000 }).then(() => true).catch(() => false);
-  const guestSawAI = await guest.waitForFunction(() => window.__hexagoDebug.state().board.filter(Boolean).length >= 2, null, { timeout: 20000 }).then(() => true).catch(() => false);
-  check('AI seat moved on host', seat2AI && aiMoved);
-  check('AI move synced to guest', guestSawAI);
+  // ---- 受け取れない局面を送った参加者は正しい局面に戻る ----
+  await guest.evaluate(() => { G.board[40] = 2; sync(); });
+  check('a rejected state is resynchronised', await until(guest, () => !G.board[40]) && await same(host, guest));
+
+  // ---- 途中で抜けた席はAIが引き継ぐ ----
+  await third.evaluate(() => document.getElementById('btnLeaveRoom').click());
+  check('AI takes over a seat left mid-game', await until(host, () => G.board.filter(Boolean).length >= 3 && G.turn === 1, null, 20000) && await until(guest, () => G.turn === 1));
+
+  // ---- 途中から来た人は空席に入れる ----
+  const late = await newPage('late', '#r=' + code);
+  check('late guest takes the open seat', await until(late, () => myRole === 3 && document.getElementById('friendModal').classList.contains('hidden')));
+
+  // ---- 再戦: 参加者の画面も盤面に戻る ----
+  await host.evaluate(() => { G.dead = []; finishScore(); after(); });
+  const replayed = await until(guest, () => HexagoReplayView.active());
+  await host.evaluate(() => document.getElementById('btnAgain').click());
+  check('rematch leaves the replay on the guest', replayed && await until(guest, () => !HexagoReplayView.active() && G.phase === 'playing' && !G.over && document.getElementById('resModal').classList.contains('hidden')));
+
+  // ---- 使用中のコード・無い部屋・部屋を閉じる ----
+  await fourth.evaluate(c => { document.getElementById('hostRoomId').value = c; document.getElementById('btnCreate').click(); }, code);
+  check('a code in use is reported', await until(fourth, () => mode === 'local' && document.getElementById('friendMsg').textContent.includes('使われています')));
+  const lost = await newPage('lost', '#r=NOSUCHROOM');
+  check('a missing room is reported', await until(lost, () => document.getElementById('roomSt').textContent.includes('見つかりません'), null, 25000));
+  await host.evaluate(() => leaveRoom());
+  check('closing the room sends guests back', await until(guest, () => mode === 'local' && document.getElementById('friendMsg').textContent.includes('閉じました')) && await until(late, () => mode === 'local'));
 
   const relevant = errors.filter(e => !/tailwindcss\.com should not be used|ERR_|Failed to load resource|WebSocket/i.test(e));
   check('no page errors on host/guest', relevant.length === 0, relevant.slice(0, 2).join(' | ') || 'none');

@@ -131,7 +131,7 @@ window.__hexagoDebug = {
     setBoardSize: (n) => {
       if (![9, 13, 19, 25].includes(Number(n))) return false;
       pendingSize = Number(n);
-      if (!G.over && G.phase !== 'setup') { return true; } // 対局中は次局から(即時リセットしない)
+      if (!G.over && G.phase !== 'setup' && G.hist.length) { return true; } // 対局中は次局から(即時リセットしない)
       return reset();
     },
     setPlayerCount: (n) => {

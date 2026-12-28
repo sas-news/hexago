@@ -10,7 +10,20 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>HEXAGO</title>
+<title>HEXAGO - 3人から打てる六角形の囲碁</title>
+<meta name="description" content="六角形の盤で打つ、2〜6人用の囲碁。1位は残り全員に狙われる。無料・登録不要で、リンクを送るだけで友達と対戦。ひとりでもAIとすぐ打てます。">
+<link rel="canonical" href="https://sas-news.github.io/hexago/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="HEXAGO">
+<meta property="og:url" content="https://sas-news.github.io/hexago/">
+<meta property="og:title" content="HEXAGO - 3人から打てる六角形の囲碁">
+<meta property="og:description" content="1位は残り全員に狙われる。無料・登録不要、リンクを送るだけで友達と対戦。">
+<meta property="og:image" content="https://sas-news.github.io/hexago/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="六角形の盤に4色の石が並ぶ HEXAGO の対局">
+<meta property="og:locale" content="ja_JP">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="alternate" type="application/json" href="./agent.json" title="Agent API specification">
 <link rel="alternate" type="text/plain" href="./llms.txt" title="LLM summary">
 <!-- favicon: Safari/iPad は .ico と PNG を優先するので、SVG は最後に置く -->
@@ -27,7 +40,7 @@
 <body class="min-h-screen flex flex-col items-center justify-between p-3 sm:p-6 select-none">
 <div id="appShell" class="w-full max-w-xl flex flex-col items-center gap-4 sm:gap-5">
   <header class="w-full grid grid-cols-[1fr_auto_1fr] items-center pt-1">
-    <div aria-hidden="true"></div>
+    <button id="btnFriends" type="button" class="btn-friends justify-self-start px-3 py-2 text-xs sm:text-sm font-bold rounded-full whitespace-nowrap active:scale-95 transition-all">友達と対戦</button>
     <h1 class="text-2xl sm:text-3xl font-extrabold tracking-wider text-center">HEXAGO</h1>
     <div class="flex items-center gap-1 justify-self-end">
     <button id="btnOpenRecord" type="button" title="盤面・棋譜の保存と読み込み" aria-label="盤面・棋譜の保存と読み込み" class="w-9 h-9 flex items-center justify-center rounded-full text-current opacity-60 hover:opacity-90 hover:bg-black/5 active:scale-95 transition-all">
@@ -49,6 +62,12 @@
       <div class="flex-1 min-w-0 flex flex-col gap-1"><span class="opacity-70">現在の石数:</span><span id="dmg" class="grid gap-x-2 gap-y-1 min-w-0"></span></div>
       <div class="flex items-center gap-1.5"><span class="opacity-70">コミ:</span><span class="font-bold">なし</span></div>
     </div>
+  </div>
+
+  <div id="netBar" class="hidden w-full card rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-center" aria-live="polite"></div>
+  <div id="firstHint" class="hidden w-full card rounded-xl px-3 py-2.5 text-xs sm:text-sm flex items-start gap-2">
+    <p class="flex-1 leading-relaxed"><strong>あなたは黒、相手はAI 2人。</strong>空いている交点をタップして打ちます。最後に「自分の石＋囲んだ場所」が一番多い人の勝ち。<button id="btnHintRules" type="button" class="underline font-bold">ルール</button></p>
+    <button id="btnHintClose" type="button" aria-label="閉じる" class="w-7 h-7 shrink-0 rounded-full opacity-60 hover:opacity-90 text-base font-bold">×</button>
   </div>
 
   <!-- 盤面 + (リプレイ時のみ) 横パネル。横画面では左右に収まる -->
@@ -156,25 +175,82 @@
   </div>
 </div>
 
+<!-- friends (online room) modal -->
+<div id="friendModal" role="dialog" aria-modal="true" aria-labelledby="friendTitle" class="modal-shell fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 hidden">
+  <div class="modal-card bg-white text-neutral-900 p-5 sm:p-6 max-w-md w-full rounded-2xl shadow-2xl flex flex-col gap-4 border border-neutral-200 overflow-y-auto">
+    <div class="flex items-center justify-between border-b pb-3 border-neutral-200">
+      <h2 id="friendTitle" class="text-xl font-bold">友達と対戦</h2>
+      <button id="btnCloseFriends" type="button" aria-label="閉じる" class="w-10 h-10 flex items-center justify-center rounded-full text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 text-xl font-bold">×</button>
+    </div>
+    <p id="friendMsg" role="status" class="text-sm font-bold text-red-700 empty:hidden"></p>
+
+    <div id="friendEntry" class="flex flex-col gap-4">
+      <div class="flex flex-col gap-1.5">
+        <label for="nickIn" class="text-xs font-bold text-neutral-600">あなたの名前（5字まで・空欄でもOK）</label>
+        <input id="nickIn" maxlength="5" autocomplete="off" class="w-full px-3 py-2.5 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:border-neutral-900">
+      </div>
+      <div class="flex flex-col gap-2">
+        <label id="keepBoardRow" class="hidden text-xs text-neutral-700 flex items-center gap-2"><input id="keepBoard" type="checkbox"> いまの盤面の続きから始める</label>
+        <button id="btnCreate" type="button" class="w-full py-3 bg-neutral-900 hover:bg-neutral-800 text-white text-sm font-bold rounded-xl">部屋を作って友達を呼ぶ</button>
+        <details class="text-xs text-neutral-600">
+          <summary class="cursor-pointer select-none">部屋のコードを自分で決める</summary>
+          <input id="hostRoomId" maxlength="32" autocomplete="off" aria-label="部屋のコード" placeholder="英数字と - _（空欄なら自動）" class="w-full px-3 py-2.5 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:border-neutral-900 mt-2 font-mono uppercase">
+        </details>
+      </div>
+      <div class="border-t border-neutral-200 pt-4 flex flex-col gap-1.5">
+        <label for="roomIn" class="text-xs font-bold text-neutral-600">コードをもらった人はこちら</label>
+        <div class="flex gap-2">
+          <input id="roomIn" autocomplete="off" placeholder="コードか招待リンク" class="flex-1 min-w-0 px-3 py-2.5 border border-neutral-300 rounded-lg text-sm font-mono focus:outline-none focus:border-neutral-900">
+          <button id="btnJoin" type="button" class="px-5 bg-neutral-800 hover:bg-neutral-700 text-white text-sm font-bold rounded-lg">入る</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="friendRoom" class="hidden flex flex-col gap-4">
+      <p id="roomSt" role="status" class="hidden text-sm font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-2.5"></p>
+      <div id="roomReady" class="flex flex-col gap-4">
+        <div class="flex flex-col gap-2">
+          <span class="text-xs font-bold text-neutral-600">このリンクを送ると、開くだけで参加できます</span>
+          <input id="inviteUrl" readonly aria-label="招待リンク" class="w-full text-xs font-mono px-3 py-2.5 border border-neutral-300 rounded-lg bg-neutral-50">
+          <div class="flex gap-2">
+            <button id="btnInviteCopy" type="button" class="flex-1 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold rounded-xl">リンクをコピー</button>
+            <button id="btnInviteShare" type="button" class="flex-1 py-2.5 border border-emerald-700 text-emerald-800 text-sm font-bold rounded-xl">アプリで送る</button>
+          </div>
+          <span class="text-xs text-neutral-600">コード: <strong id="roomCodeText" class="font-mono text-sm tracking-wider"></strong></span>
+        </div>
+        <div class="flex flex-col gap-1.5">
+          <span class="text-xs font-bold text-neutral-600">席（来た順に自動で着きます）</span>
+          <div id="roomSeatBtns" class="flex flex-col gap-1.5 text-sm"></div>
+          <p id="roomPool" class="text-xs text-neutral-600 empty:hidden"></p>
+        </div>
+        <div class="flex items-center gap-2">
+          <label for="roomNick" class="text-xs font-bold text-neutral-600 shrink-0">あなたの名前</label>
+          <input id="roomNick" maxlength="5" autocomplete="off" class="flex-1 min-w-0 px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:border-neutral-900">
+          <button id="btnRoomNick" type="button" class="opt opt-sm shrink-0">変更</button>
+        </div>
+        <p id="roomRule" class="text-sm text-neutral-700"></p>
+        <div id="roomCountBox" class="flex flex-col gap-1.5">
+          <span class="text-xs font-bold text-neutral-600">人数（足りなければ自動で増えます）</span>
+          <div class="grid grid-cols-5 gap-2" id="roomCountBtns"><button type="button" data-count="2" class="opt">2人</button><button type="button" data-count="3" class="opt">3人</button><button type="button" data-count="4" class="opt">4人</button><button type="button" data-count="5" class="opt">5人</button><button type="button" data-count="6" class="opt">6人</button></div>
+        </div>
+        <div id="roomSizeBox" class="flex flex-col gap-1.5">
+          <span class="text-xs font-bold text-neutral-600">盤の大きさ</span>
+          <div class="grid grid-cols-4 gap-2" id="roomSizeBtns"><button type="button" data-v="9" class="opt">9路</button><button type="button" data-v="13" class="opt">13路</button><button type="button" data-v="19" class="opt">19路</button><button type="button" data-v="25" class="opt">25路</button></div>
+        </div>
+        <button id="btnRoomStart" type="button" class="w-full py-3 bg-neutral-900 hover:bg-neutral-800 text-white text-sm font-bold rounded-xl">対局を始める</button>
+        <p id="roomWait" class="hidden text-sm font-bold text-center text-neutral-700">ホストが始めるのを待っています…</p>
+      </div>
+      <button id="btnLeaveRoom" type="button" class="w-full py-2 text-xs font-bold text-red-700 border border-red-300 hover:bg-red-50 rounded-xl">部屋を出る</button>
+    </div>
+  </div>
+</div>
+
 <!-- settings modal -->
 <div id="setModal" class="modal-shell fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 hidden">
   <div class="modal-card bg-white text-neutral-900 p-5 sm:p-6 max-w-md w-full rounded-2xl shadow-2xl flex flex-col gap-5 border border-neutral-200 overflow-y-auto">
     <div class="flex items-center justify-between border-b pb-3 border-neutral-200">
       <h2 class="text-xl font-bold">ゲーム設定</h2>
       <button id="btnCloseSettings" aria-label="閉じる" class="w-10 h-10 flex items-center justify-center rounded-full text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 text-xl font-bold shrink-0"><svg aria-hidden="true" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-    </div>
-    <div id="modeConfig" class="flex flex-col gap-1.5">
-      <label class="text-xs font-bold tracking-wider text-neutral-500">対戦モード</label>
-      <div class="grid grid-cols-2 gap-2" id="modeBtns">
-        <button data-v="local" class="opt">ローカル対戦</button><button data-v="online" class="opt">オンライン対戦</button>
-      </div>
-    </div>
-    <div id="onlineRoleConfig" class="flex flex-col gap-1.5 hidden">
-      <label class="text-xs font-bold tracking-wider text-neutral-500">オンラインでの役割</label>
-      <div class="grid grid-cols-2 gap-2" id="boardViewToggle">
-        <button type="button" id="btnHostBoard" data-board-view="host" class="opt">ホスト</button>
-        <button type="button" id="btnParticipantBoard" data-board-view="participant" class="opt">参加者</button>
-      </div>
     </div>
     <div id="boardSizeConfig" class="flex flex-col gap-1.5">
       <label class="text-xs font-bold tracking-wider text-neutral-500">盤面サイズ (1方向の路数)</label>
@@ -183,7 +259,7 @@
       </div>
     </div>
     <div id="playerCountConfig" class="flex flex-col gap-1.5">
-      <label class="text-xs font-bold tracking-wider text-neutral-500">部屋設定：参加人数</label>
+      <label class="text-xs font-bold tracking-wider text-neutral-500">人数</label>
       <div class="grid grid-cols-5 gap-2" id="playerCountBtns">
         <button data-count="2" class="opt">2人</button><button data-count="3" class="opt">3人</button><button data-count="4" class="opt">4人</button><button data-count="5" class="opt">5人</button><button data-count="6" class="opt">6人</button>
       </div>
@@ -204,34 +280,6 @@
         <button type="button" data-ai-mode="deep" class="opt">長考</button>
       </div>
       <p class="text-[11px] leading-relaxed text-neutral-500">盤サイズに合わせて思考時間を自動調整します。AIボタンを繰り返しタップすると席ごとにテンポを切り替えられます。</p>
-    </div>
-    <div id="onlineBox" class="p-3 bg-neutral-50 rounded-xl border border-neutral-200 flex flex-col gap-3 hidden text-xs">
-      <div id="hostRoomSection" class="flex flex-col gap-1.5">
-        <span class="font-bold text-neutral-700">部屋を作る（対局中でも作成できます）</span>
-        <label for="hostNickname" class="text-neutral-600">ホストのニックネーム（5字以内）</label>
-        <input id="hostNickname" maxlength="5" placeholder="例：ホスト" class="w-full px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:border-neutral-900">
-        <label for="hostRoomId" class="text-neutral-600">設定するルームID（英数字・ハイフン・アンダースコア）</label>
-        <input id="hostRoomId" maxlength="32" autocomplete="off" placeholder="例：my-room_01" class="w-full px-3 py-2 border border-neutral-300 rounded-lg text-center font-mono text-sm uppercase focus:outline-none focus:border-neutral-900">
-        <button id="btnCreate" class="py-2 bg-neutral-900 text-white font-bold rounded-lg hover:bg-neutral-800">このIDでルーム作成</button>
-      </div>
-      <div id="joinRoomSection" class="border-t border-neutral-200 pt-3 flex flex-col gap-1.5 hidden">
-        <span class="font-bold text-neutral-700">部屋に参加</span>
-        <label for="roomIn" class="text-neutral-600">ルームID</label>
-        <input id="roomIn" maxlength="32" autocomplete="off" placeholder="ルームID" class="w-full px-3 py-2 border border-neutral-300 rounded-lg text-center font-mono text-sm uppercase focus:outline-none focus:border-neutral-900">
-        <label for="nickIn" class="text-neutral-600">ニックネーム（5字以内）</label>
-        <div class="flex gap-2">
-          <input id="nickIn" maxlength="5" placeholder="ニックネーム" class="flex-1 min-w-0 px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:border-neutral-900">
-          <button id="btnJoin" class="px-4 py-2 bg-neutral-800 text-white font-bold rounded-lg hover:bg-neutral-700">入室</button>
-        </div>
-        <p class="text-[11px] text-neutral-500 leading-relaxed">入室しただけでは観戦プールに入るだけです。下のプレイヤー枠から参加する席を選んでください。</p>
-      </div>
-      <div class="border-t border-neutral-200 pt-3 flex flex-col gap-2">
-        <div id="roomSt" class="text-center font-bold text-neutral-700 break-words"></div>
-        <div class="flex items-center justify-between"><span class="font-bold text-neutral-700">参加者プール</span><span class="text-neutral-500">着席するまでは観戦</span></div>
-        <div id="roomPool" class="flex flex-col gap-1.5"></div>
-        <div class="font-bold text-neutral-700 pt-1">プレイヤーとして参加する席</div>
-        <div id="roomSeatBtns" class="flex flex-col gap-1.5"></div>
-      </div>
     </div>
     <div id="soundConfig" class="flex items-center justify-between pt-1">
       <span class="text-sm font-bold text-neutral-700">効果音 (SE)</span>
@@ -498,6 +546,7 @@
 <script src="./js/ui/modals.js"></script>
 <script src="./js/ui/settings.js"></script>
 <script src="./js/ui/online.js"></script>
+<script src="./js/ui/friends.js"></script>
 <script src="./js/ui/replay.js"></script>
 <script src="./js/photo/geom.js"></script>
 <script src="./js/photo/features.js"></script>

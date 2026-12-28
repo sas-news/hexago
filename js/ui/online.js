@@ -1,4 +1,4 @@
-// ===== オンライン（PeerJS / WebRTC）：入室後はプール、着席は別操作 =====
+// ===== オンライン（PeerJS / WebRTC）：招待リンクで入室し、空いている席へ自動で着く =====
 const PFX = 'hexago-';
 const BLOCKED_NICK_WORDS = ['くそ', 'しね', '死ね', '殺す', 'ばか', 'バカ', 'うんこ', 'ちんこ', 'まんこ', 'fuck', 'shit', 'bitch', 'asshole'];
 function validateNickname(raw) {
@@ -17,7 +17,29 @@ function validateRoomId(raw) {
   if (value.length > 32 || !/^[A-Za-z0-9_-]+$/.test(value)) return { ok: false, message: 'ルームIDは英数字・ハイフン・アンダースコアの1〜32文字で指定してください。' };
   return { ok: true, value: value.toUpperCase() };
 }
+// 部屋のコード。読み間違えやすい 0/O・1/I/L は使わない。
+function makeRoomCode() {
+  const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  return Array.from(crypto.getRandomValues(new Uint8Array(6)), v => chars[v % chars.length]).join('');
+}
+// 同じ名前の別人と、再接続してきた本人を見分けるための番号(タブごと)。ホスト以外には配らない。
+function clientId() {
+  const KEY_CID = 'hexago-client-id';
+  let id = null;
+  try { id = sessionStorage.getItem(KEY_CID); } catch (e) { }
+  if (!/^[0-9a-f]{32}$/.test(id || '')) {
+    id = Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2, '0')).join('');
+    try { sessionStorage.setItem(KEY_CID, id); } catch (e) { }
+  }
+  return id;
+}
+let peerCids = Object.create(null), seatCids = Array(7).fill(null);
+let roomOpened = false;   // ホスト: 一度でも部屋を開けたか
+let autoRoomCode = false; // ホスト: コードを自動で決めたか(使用中なら別のコードで開き直す)
+let joinedOnce = false, joinMisses = 0; // 参加者: 一度でも入室できたか
 function resetRoomData() {
+  peerCids = Object.create(null); seatCids = Array(7).fill(null);
+  roomOpened = false; joinedOnce = false; joinMisses = 0;
   seatOwners = Array(7).fill(null); seatNicknames = ['', '', '', '', '', '', ''];
   roomPool = Object.create(null); disconnectedNicknames = Object.create(null);
 }
@@ -32,9 +54,7 @@ function closePeer() {
   if (peer) { peer.__ignoreNet = true; try { peer.destroy(); } catch (e) { } peer = null; }
   myRole = null; isHost = false; roomCode = null; myNickname = ''; netStatus = '';
   resetRoomData();
-  if ($('roomSt')) $('roomSt').textContent = '';
-  if ($('roomPool')) $('roomPool').innerHTML = '';
-  if ($('roomSeatBtns')) $('roomSeatBtns').innerHTML = '';
+  renderRoomUI();
 }
 
 // ===== 接続の安定化：自動再接続 / ハートビート / セッション復元 =====
@@ -75,6 +95,7 @@ function buildOnlineSession() {
     seatNicknames: seatNicknames.slice(0, 7),
     disconnectedNicknames: { ...disconnectedNicknames },
     seats: seats.slice(0, 7),
+    seatCids: isHost ? seatCids.slice(0, 7) : null,
     when: Date.now(),
   };
 }
@@ -114,7 +135,7 @@ function startHostPeer(code, nickname, opts) {
   });
   candidate.on('open', () => {
     if (peer !== candidate) return;
-    netRetryAttempt = 0;
+    netRetryAttempt = 0; roomOpened = true;
     if (!roomPool[LOCAL_HOST_ID]) roomPool[LOCAL_HOST_ID] = { nickname: myNickname, seat: null };
     else roomPool[LOCAL_HOST_ID].nickname = myNickname;
     if (Number.isInteger(myRole) && myRole > 0) {
@@ -126,9 +147,6 @@ function startHostPeer(code, nickname, opts) {
       G.aiSeats = Array.from({ length: (G.playerCount || playerCount) + 1 }, (_, p) => p > 0 && (seats[p] !== 'human' || !seatOwners[p]));
       G.aiSeat = G.aiSeats.findIndex((v, i) => i > 0 && v);
     }
-    $('hostNickname').value = $('hostNickname').value || myNickname;
-    $('hostRoomId').value = roomCode; $('roomIn').value = roomCode;
-    $('btnCreate').disabled = false;
     setNetStatus('');
     syncSettings(); updateUI(); renderRoomUI(); saveOnlineSession(); maybeAI(); sendSnapshot();
     requestWakeLock(); startHostHeartbeat();
@@ -143,7 +161,12 @@ function startHostPeer(code, nickname, opts) {
   candidate.on('error', err => {
     if (candidate.__ignoreNet || peer !== candidate) return;
     const type = err && err.type;
-    if (type === 'unavailable-id') setNetStatus('ルームIDを再取得しています…');
+    if (type === 'unavailable-id' && !roomOpened) {
+      // 新しく作ろうとしたコードが使用中。待っても空かないので、復旧のループには入らない。
+      if (autoRoomCode) { startHostPeer(makeRoomCode(), myNickname); return; }
+      leaveRoom('そのコードは使われています。別のコードにしてください。'); return;
+    }
+    if (type === 'unavailable-id') setNetStatus('部屋を開き直しています…');
     else if (type === 'peer-unavailable') return;
     else setNetStatus('通信エラー。復旧しています…');
     try { candidate.destroy(); } catch (e) { }
@@ -207,7 +230,12 @@ function startGuestPeer(code, nickname) {
   candidate.on('error', err => {
     if (candidate.__ignoreNet || peer !== candidate) return;
     const type = err && err.type;
-    if (type === 'peer-unavailable') { setNetStatus('ホストの復帰を待っています…'); scheduleGuestReconnect(); return; }
+    if (type === 'peer-unavailable') {
+      netConnecting = false; hostConn = null; joinMisses++;
+      setNetStatus(joinedOnce ? 'ホストの復帰を待っています…'
+        : joinMisses < 2 ? '部屋を探しています…' : '部屋が見つかりません。コードと、ホストが部屋を開いているかを確認してください。');
+      scheduleGuestReconnect(); return;
+    }
     try { candidate.destroy(); } catch (e) { }
     if (peer === candidate) peer = null;
     setNetStatus('通信エラー。再接続しています…');
@@ -234,7 +262,7 @@ function connectToHost() {
     if (hostConn !== c) return;
     netConnecting = false; netRetryAttempt = 0; lastHostMessageAt = Date.now();
     setNetStatus('入室しています…');
-    try { c.send({ t: 'hello', nickname: myNickname }); } catch (e) { }
+    try { c.send({ t: 'hello', nickname: myNickname, cid: clientId() }); } catch (e) { }
     renderRoomUI();
   });
   c.on('data', d => onConnData(c, d));
@@ -303,7 +331,8 @@ function onConnData(c, d) {
   }
   if (isHost) handleHostMessage(d, c);
   else if (d.t === 'snapshot') applySnapshot(d);
-  else if (d.t === 'notice') $('roomSt').textContent = d.message || '部屋からの通知があります。';
+  else if (d.t === 'closed') leaveRoom('ホストが部屋を閉じました。');
+  else if (d.t === 'notice') setNetStatus(String(d.message || '部屋からの通知があります。').slice(0, 80));
 }
 
 function hostHealthCheck() {
@@ -355,13 +384,15 @@ function resumeOnlineSession(sessionOverride) {
   seatOwners = Array(7).fill(null); roomPool = Object.create(null);
   myRole = Number.isInteger(s.myRole) && s.myRole > 0 ? s.myRole : null;
   if (isHost) {
+    roomOpened = true;
+    seatCids = Array.from({ length: 7 }, (_, i) => (s.seatCids && s.seatCids[i]) || null);
     roomPool[LOCAL_HOST_ID] = { nickname: myNickname, seat: null };
     if (myRole) { seatOwners[myRole] = LOCAL_HOST_ID; seats[myRole] = 'human'; roomPool[LOCAL_HOST_ID].seat = myRole; }
     for (let p = 1; p <= playerCount; p++) {
       if (p === myRole) continue;
       if (seatNicknames[p]) { seats[p] = 'ai'; disconnectedNicknames[p] = seatNicknames[p]; }
     }
-  } else { myRole = null; }
+  } else { myRole = null; joinedOnce = true; }
   G.aiSeats = Array.from({ length: playerCount + 1 }, (_, p) => p > 0 && (seats[p] !== 'human' || (isHost && !seatOwners[p])));
   G.aiSeat = G.aiSeats.findIndex((v, i) => i > 0 && v);
   setSeen(); syncSettings(); updateUI();
@@ -392,7 +423,7 @@ function sync(except) {
 function setRemoteRoleFromSnapshot() {
   if (!peer || isHost) return;
   myRole = null;
-  for (let p = 1; p <= Math.min(6, G?.playerCount || playerCount); p++) if (seatOwners[p] === peer.id) { myRole = p; break; }
+  for (let p = 1; p <= Math.min(6, G?.over ? playerCount : (G?.playerCount || playerCount)); p++) if (seatOwners[p] === peer.id) { myRole = p; break; }
 }
 // 相手から届いた対局データの最低限の検査。合わないものは受け取らない。
 function validRemoteGame(g) {
@@ -405,7 +436,7 @@ function validRemoteGame(g) {
 }
 function applySnapshot(data) {
   if (data.G && !validRemoteGame(data.G)) return;
-  const wasOver = !!G?.over;
+  const wasOver = !!G?.over, wasPlaying = joinedOnce && !!G && G.phase !== 'setup' && !G.over;
   if (data.G) G = data.G;
   if (data.playerCount) playerCount = Math.max(2, Math.min(6, data.playerCount));
   if (data.pendingSize) pendingSize = data.pendingSize;
@@ -421,10 +452,56 @@ function applySnapshot(data) {
   if (G && !G.aiSeats) G.aiSeats = Array.from({length: (G.playerCount || 3) + 1}, (_, p) => p > 0 && seats[p] !== 'human');
   if (G) G.aiSeat = G.aiSeats.findIndex((v, i) => i > 0 && v);
   setRemoteRoleFromSnapshot(); setSeen(); prev = -1;
+  joinedOnce = true; joinMisses = 0;
+  const me = peer && roomPool[peer.id];
+  if (me && me.nickname) myNickname = String(me.nickname).slice(0, 12);
+  // 前局のリプレイを見ている間に次の対局が始まったら、盤面へ戻す
+  if (!G.over && window.HexagoReplayUI && window.HexagoReplayView.active()) window.HexagoReplayUI.reset();
+  // 対局が始まったら待合室を閉じる(対局中に開き直した分は閉じない)
+  if (G.phase !== 'setup' && !G.over && !wasPlaying) closeModal($('friendModal'));
   if (G?.over && !wasOver && G.result) { showResult(); if (typeof autoOpenReplayOnEnd === 'function') autoOpenReplayOnEnd(); }
   if (!G?.over) $('resModal').classList.add('hidden');
   if (!isHost) setNetStatus('');
   syncSettings(); updateUI(); save();
+}
+// 待合室で人数や盤の大きさを変えたら、開始前の空の盤も作り直して全員に配る
+function roomConfigChanged() {
+  if (mode !== 'online' || !isHost) return;
+  if (G && G.phase === 'setup') { build(pendingSize); G = newG(pendingSize); G.phase = 'setup'; setSeen(); prev = -1; resizeCanvas(); }
+  syncSettings(); updateUI(); save(); sync();
+}
+function uniqueNickname(name, exceptId) {
+  const used = new Set();
+  Object.keys(roomPool).forEach(id => { if (id !== exceptId) used.add(String(roomPool[id].nickname || '').toLowerCase()); });
+  Object.values(disconnectedNicknames).forEach(n => used.add(String(n || '').toLowerCase()));
+  const base = name || 'ゲスト';
+  if (name && !used.has(name.toLowerCase())) return name;
+  for (let k = name ? 2 : 1; ; k++) {
+    const tail = String(k), next = [...base].slice(0, 5 - tail.length).join('') + tail;
+    if (!used.has(next.toLowerCase())) return next;
+  }
+}
+// 入室した人を空いている席へ。満席なら、対局前にかぎり席を増やす(6人まで)。
+function autoSeat(id) {
+  const item = roomPool[id];
+  if (!item || item.seat) return false;
+  const waiting = !G || G.phase === 'setup' || G.over;
+  const limit = waiting ? playerCount : Math.min(playerCount, G.playerCount);
+  let p = Array.from({ length: limit }, (_, i) => i + 1).find(q => !seatOwners[q] && seats[q] !== 'ai' && !disconnectedNicknames[q]);
+  if (!p && waiting && playerCount < 6) {
+    p = ++playerCount; seats[p] = 'human';
+    if (G && G.phase === 'setup') { G = newG(pendingSize); G.phase = 'setup'; setSeen(); }
+  }
+  return !!p && assignSeat(id, p, item.nickname);
+}
+function setMemberNickname(id, raw) {
+  const item = roomPool[id], checked = validateNickname(raw);
+  if (!item || !checked.ok) return checked;
+  item.nickname = uniqueNickname(checked.value, id);
+  if (item.seat) seatNicknames[item.seat] = item.nickname;
+  if (id === LOCAL_HOST_ID) myNickname = item.nickname;
+  updateUI(); renderRoomUI(); save(); sync();
+  return { ok: true, value: item.nickname };
 }
 function assignSeat(ownerId, p, nickname) {
   if (!roomPool[ownerId] || p < 1 || p > playerCount || seatOwners[p]) return false;
@@ -432,6 +509,8 @@ function assignSeat(ownerId, p, nickname) {
   if (seats[p] === 'ai' && (disconnectedNicknames[p] || '').toLowerCase() !== String(nickname || '').toLowerCase()) return false;
   seatOwners[p] = ownerId; seatNicknames[p] = nickname; seats[p] = 'human';
   roomPool[ownerId].seat = p; delete disconnectedNicknames[p];
+  seatCids[p] = peerCids[ownerId] || null;
+  if (ownerId === LOCAL_HOST_ID) myRole = p;
   if (G && p <= G.playerCount && G.aiSeats) { G.aiSeats[p] = false; G.aiSeat = G.aiSeats.findIndex((v, i) => i > 0 && v); }
   return true;
 }
@@ -441,40 +520,32 @@ function handleHostMessage(data, c) {
     const rawName = String(data.nickname || '').trim();
     const checked = rawName ? validateNickname(rawName) : { ok: true, value: '__AUTO_NICK__' };
     if (!checked.ok) { c.send({ t: 'notice', message: checked.message }); c.close(); return; }
-    const nickname = checked.value === '__AUTO_NICK__' ? `${Object.keys(roomPool).length + 1}p` : checked.value;
-    // 同じニックネームの古い接続・プール項目を掃除する（リロード/スリープ復帰の重複対策）
+    const cid = /^[0-9a-f]{32}$/.test(data.cid || '') ? data.cid : null;
+    const wanted = checked.value === '__AUTO_NICK__' ? '' : checked.value;
+    const seatList = Array.from({ length: Math.min(6, playerCount) }, (_, i) => i + 1);
+    const sameName = n => !!wanted && String(n || '').toLowerCase() === wanted.toLowerCase();
+    let seat = 0, keptName = '';
+    // 同じ人の古い接続を掃除する（リロード/スリープ復帰の重複対策）。
+    // 番号(cid)が両方にあれば番号だけで見分け、同名の別人は追い出さない。
     Object.keys(roomPool).forEach(id => {
       if (id === LOCAL_HOST_ID || id === c.peer) return;
-      if (String(roomPool[id]?.nickname || '').toLowerCase() !== nickname.toLowerCase()) return;
+      if (cid && peerCids[id] ? peerCids[id] !== cid : !sameName(roomPool[id].nickname) || isConnAlive(id)) return;
       const oldSeat = seatOwners.indexOf(id);
-      if (oldSeat > 0) {
-        seatOwners[oldSeat] = null;
-        disconnectedNicknames[oldSeat] = nickname;
-        seatNicknames[oldSeat] = nickname;
-        seats[oldSeat] = 'ai';
-      }
+      keptName = roomPool[id].nickname;
+      if (oldSeat > 0) { seat = oldSeat; seatOwners[oldSeat] = null; disconnectedNicknames[oldSeat] = keptName; }
       const oldConn = conns.find(x => x.peer === id);
       if (oldConn) { conns = conns.filter(x => x !== oldConn); try { oldConn.close(); } catch (e) { } }
-      delete roomPool[id];
+      delete roomPool[id]; delete peerCids[id];
     });
+    // 切断中に取っておいた席: 番号が一致する席を優先し、なければ名前で探す
+    if (!seat) seat = seatList.find(p => !seatOwners[p] && disconnectedNicknames[p] && cid && seatCids[p] === cid)
+      || seatList.find(p => !seatOwners[p] && sameName(disconnectedNicknames[p])) || 0;
+    if (seat) { keptName = disconnectedNicknames[seat]; delete disconnectedNicknames[seat]; }
+    if (cid) peerCids[c.peer] = cid;
+    const nickname = wanted && !sameName(keptName) ? uniqueNickname(wanted, c.peer) : (keptName || uniqueNickname('', c.peer));
     roomPool[c.peer] = { nickname, seat: null };
-    // 1) 切断時に予約された席  2) 名前が一致し、所有者の接続が死んでいる席（取り残し対策）
-    let reconnectSeat = Array.from({ length: Math.min(6, playerCount) }, (_, i) => i + 1)
-      .find(p => !seatOwners[p] && disconnectedNicknames[p] && disconnectedNicknames[p].toLowerCase() === nickname.toLowerCase());
-    if (!reconnectSeat) {
-      reconnectSeat = Array.from({ length: Math.min(6, playerCount) }, (_, i) => i + 1)
-        .find(p => seatOwners[p] && seatOwners[p] !== c.peer && seatNicknames[p] && seatNicknames[p].toLowerCase() === nickname.toLowerCase() && !isConnAlive(seatOwners[p]));
-      if (reconnectSeat) {
-        const oldOwner = seatOwners[reconnectSeat];
-        seatOwners[reconnectSeat] = null;
-        if (roomPool[oldOwner]) delete roomPool[oldOwner];
-      }
-    }
-    if (reconnectSeat) {
-      const hadSeatOwner = !!seatOwners[reconnectSeat];
-      assignSeat(c.peer, reconnectSeat, nickname);
-      if (!hadSeatOwner) delete disconnectedNicknames[reconnectSeat];
-    }
+    if (seat) { seats[seat] = 'human'; assignSeat(c.peer, seat, nickname); }
+    else autoSeat(c.peer);
     setNetStatus('');
     if (G) {
       G.aiSeats = Array.from({ length: (G.playerCount || playerCount) + 1 }, (_, p) => p > 0 && (seats[p] !== 'human' || !seatOwners[p]));
@@ -483,6 +554,14 @@ function handleHostMessage(data, c) {
     sendSnapshot();
     if (G && G.phase === 'playing' && aiSeatOf(G.turn) === false) { syncSettings(); updateUI(); after(); }
     else { syncSettings(); updateUI(); }
+    return;
+  }
+  if (data.t === 'rename') { if (roomPool[c.peer]) setMemberNickname(c.peer, data.nickname); return; }
+  if (data.t === 'leave') { c.__left = true; handleDisconnect(c); try { c.close(); } catch (e) { } return; }
+  if (data.t === 'undo') {
+    const role = seatOwners.indexOf(c.peer);
+    if (role > 0 && canUndo(role)) { if (aiBusy) { cancelAI(); $('aiOv').classList.add('hidden'); } undo(role); }
+    else sendSnapshot(c);
     return;
   }
   if (data.t === 'claim') {
@@ -499,17 +578,19 @@ function handleHostMessage(data, c) {
     sendSnapshot(); after();
     return;
   }
-  if (data.t === 'state' && data.G && Number.isInteger(seatOwners.indexOf(c.peer))) {
+  if (data.t === 'state' && data.G) {
+    // 受け取れない手は捨て、相手の画面が食い違ったままにならないよう正しい局面を送り返す
+    const reject = () => sendSnapshot(c);
     const role = seatOwners.indexOf(c.peer);
-    if (role < 1 || role > (G.playerCount || 0)) return;
+    if (role < 1 || role > (G.playerCount || 0)) return reject();
     const candidate = data.G;
-    if (!validRemoteGame(candidate)) return;
+    if (!validRemoteGame(candidate)) return reject();
     const last = candidate.hist && candidate.hist[candidate.hist.length - 1];
     const deadReview = G.phase === 'dead' && ['dead', 'playing', 'ended'].includes(candidate.phase) && candidate.size === G.size && candidate.playerCount === G.playerCount;
-    if (G.turn !== role && !deadReview) return;
+    if (G.turn !== role && !deadReview) return reject();
     const validMove = G.turn === role && !!last && last.by === role && candidate.playerCount === G.playerCount && candidate.size === G.size;
     const validResign = G.turn === role && !!candidate.out?.[role] && !G.out?.[role];
-    if (!validMove && !validResign && !deadReview) return;
+    if (!validMove && !validResign && !deadReview) return reject();
     // 席の色・名前(写真読み込み)はホストのものを使い、参加者からは受け取らない
     candidate.photoColors = G.photoColors; candidate.photoNames = G.photoNames;
     G = candidate; setSeen(); prev = -1;
@@ -523,6 +604,15 @@ function handleDisconnect(c) {
   if (!isHost || !c?.peer) return;
   const nickname = roomPool[c.peer]?.nickname || '';
   const role = seatOwners.indexOf(c.peer);
+  if (!roomPool[c.peer]) return;
+  // 自分から出た人と、対局が始まる前に切れた人の席は取っておかずに空ける
+  if (c.__left || !G || G.phase === 'setup') {
+    if (role > 0) vacateSeat(role, c.peer, true);
+    delete roomPool[c.peer]; delete peerCids[c.peer];
+    setNetStatus(`${nickname} が部屋を出ました`);
+    syncSettings(); after();
+    return;
+  }
   if (role > 0) {
     seatOwners[role] = null;
     disconnectedNicknames[role] = nickname;
@@ -530,7 +620,7 @@ function handleDisconnect(c) {
     seats[role] = 'ai';
     if (G && role <= G.playerCount && G.aiSeats) { G.aiSeats[role] = true; G.aiSeat = G.aiSeats.findIndex((v, i) => i > 0 && v); }
   }
-  delete roomPool[c.peer];
+  delete roomPool[c.peer]; delete peerCids[c.peer];
   // すでに再接続してプールで待っている同一ニックネームがいれば、その場で席を戻す
   if (role > 0 && nickname) {
     const waitingId = Object.keys(roomPool).find(id => roomPool[id] && !roomPool[id].seat &&
@@ -565,7 +655,7 @@ function vacateSeat(p, ownerId, voluntary=true) {
   if (ownerId === LOCAL_HOST_ID) myRole = null;
   // 自発的な退席では席を再募集し、切断時はAI席として保護する。
   seats[p] = voluntary ? 'human' : 'ai';
-  if (voluntary) { delete disconnectedNicknames[p]; seatNicknames[p] = ''; }
+  if (voluntary) { delete disconnectedNicknames[p]; seatNicknames[p] = ''; seatCids[p] = null; }
   else { if (nickname) disconnectedNicknames[p] = nickname; seatNicknames[p] = nickname; }
   if (G && p <= G.playerCount && G.aiSeats) {
     G.aiSeats[p] = true;
@@ -581,89 +671,8 @@ function leaveMySeat(p) {
     syncSettings(); updateUI(); after();
   } else if (hostConn && hostConn.open) {
     hostConn.send({ t: 'release', seat: p });
-    $('roomSt').textContent = '退席しています…';
   }
 }
-function renderRoomUI() {
-  const poolEl = $('roomPool'), seatEl = $('roomSeatBtns'), statusEl = $('roomSt');
-  if (!poolEl || !seatEl || !statusEl) return;
-  poolEl.innerHTML = ''; seatEl.innerHTML = '';
-  const hostMember = roomPool[LOCAL_HOST_ID];
-  if (roomCode) statusEl.textContent = `ルームID：${roomCode}｜ホスト：${hostMember?.nickname || (isHost ? myNickname : '接続中')}` + (netStatus ? `｜${netStatus}` : '');
-  else if (mode === 'online' && netStatus) statusEl.textContent = netStatus;
-  else if (mode === 'online' && (hostConn || peer)) statusEl.textContent = '接続中…';
-  else if (mode === 'online' && !peer) statusEl.textContent = 'ホストボードで部屋を作成するか、参加者ボードでIDを入力してください。';
-  const entries = Object.entries(roomPool);
-  if (!entries.length) {
-    const empty = document.createElement('div'); empty.className = 'text-neutral-500'; empty.textContent = 'まだ参加者はいません。'; poolEl.appendChild(empty);
-  }
-  for (const [id, member] of entries) {
-    const row = document.createElement('div'); row.className = 'flex items-center justify-between gap-2 rounded-lg bg-white border border-neutral-200 px-2.5 py-2';
-    const name = document.createElement('span'); name.className = 'font-semibold break-words';
-    name.textContent = `${member.nickname || '参加者'}${id === LOCAL_HOST_ID ? '（ホスト）' : ''}`;
-    const state = document.createElement('span'); state.className = 'text-neutral-500 shrink-0'; state.textContent = member.seat ? `${member.seat}Pとして参加中` : 'プール';
-    row.append(name, state); poolEl.appendChild(row);
-  }
-  const activeCount = isMatchRunning() ? Math.min(playerCount, G.playerCount || playerCount) : playerCount;
-  const ownId = isHost ? LOCAL_HOST_ID : peer?.id;
-  for (let p = 1; p <= activeCount; p++) {
-    const row = document.createElement('div'); row.className = 'flex items-center justify-between gap-2 rounded-lg bg-white border border-neutral-200 px-2.5 py-2';
-    const label = document.createElement('span'); label.className = 'font-semibold min-w-0';
-    const ownerId = seatOwners[p];
-    const seatName = seatNicknames[p] ? `${playerName(p)}・${seatNicknames[p]}` : playerName(p);
-    label.textContent = `${p}P ${seatName}：${ownerId ? '参加中' : (disconnectedNicknames[p] ? '切断・AI代行中' : SEAT_LABELS[seats[p]] || '人間')}`;
-    row.appendChild(label);
-    if (ownerId === ownId && myRole === p) {
-      const leave = document.createElement('button'); leave.type = 'button'; leave.className = 'opt shrink-0'; leave.textContent = '退席する';
-      leave.onclick = () => leaveMySeat(p); row.appendChild(leave);
-    } else if (!ownerId && (seats[p] !== 'ai' || disconnectedNicknames[p]) && (mode !== 'online' || !!peer || !!hostConn)) {
-      const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'opt shrink-0'; btn.textContent = 'この席で参加';
-      const alreadySeated = Number.isInteger(myRole) && myRole > 0;
-      btn.disabled = alreadySeated;
-      if (alreadySeated) btn.title = 'すでに席に参加しています。先に退席してください。';
-      else if (isHost) btn.onclick = () => claimLocalHostSeat(p);
-      else if (hostConn && hostConn.open) btn.onclick = () => hostConn.send({ t: 'claim', seat: p });
-      else btn.disabled = true;
-      row.appendChild(btn);
-    }
-    seatEl.appendChild(row);
-  }
-}
-$('btnCreate').onclick = () => {
-  snd.click();
-  const rawHostName = $('hostNickname').value.trim();
-  const checkedName = rawHostName ? validateNickname(rawHostName) : { ok: true, value: 'host' };
-  if (!checkedName.ok) { $('roomSt').textContent = checkedName.message; return; }
-  const checkedId = validateRoomId($('hostRoomId').value);
-  if (!checkedId.ok) { $('roomSt').textContent = checkedId.message; return; }
-  const code = checkedId.value;
-  if (isHost && roomCode && roomCode.toUpperCase() === code) {
-    $('roomSt').textContent = 'このIDは現在の部屋で使用中です。別のIDを指定してください。'; return;
-  }
-  closePeer();
-  mode = 'online'; selectedMode = 'online'; boardView = 'host'; isHost = true; roomCode = code; myNickname = checkedName.value;
-  if (!G) { build(pendingSize); G = newG(pendingSize); G.phase = 'setup'; setSeen(); }
-  if (G.phase !== 'setup') { playerCount = G.playerCount; pendingSize = G.size; }
-  roomPool[LOCAL_HOST_ID] = { nickname: myNickname, seat: null };
-  $('hostNickname').value = myNickname; $('hostRoomId').value = code; $('roomIn').value = code;
-  $('btnCreate').disabled = true;
-  syncSettings(); updateUI();
-  startHostPeer(code, myNickname, { resume: false });
-};
-$('btnJoin').onclick = () => {
-  snd.click();
-  const checkedId = validateRoomId($('roomIn').value);
-  const rawNick = $('nickIn').value.trim();
-  const checked = rawNick ? validateNickname(rawNick) : { ok: true, value: '' };
-  if (!checkedId.ok) { $('roomSt').textContent = checkedId.message; return; }
-  if (!checked.ok) { $('roomSt').textContent = checked.message; return; }
-  const code = checkedId.value;
-  closePeer();
-  mode = 'online'; selectedMode = 'online'; boardView = 'participant'; myNickname = checked.value; roomCode = code;
-  $('roomSt').textContent = '接続中…';
-  syncSettings(); updateUI();
-  startGuestPeer(code, myNickname);
-};
 // スリープ / タブ移動では Peer を破棄しない（復帰時にそのまま再接続できる）。
 // 明示的にモードを変えたときは closePeer() が後始末する。
 window.addEventListener('pagehide', () => {

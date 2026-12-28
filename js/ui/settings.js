@@ -57,15 +57,14 @@ function shownPlayerCount() { return isMatchRunning() ? (G.playerCount || player
 function shownSize() { return isMatchRunning() ? G.size : pendingSize; }
 // 対局中に選んだ「その場だけの表示」。保存せず、設定を開き直すと捨てる。
 // (対局中の盤面と食い違う値を残さないため)
-let transientPc = null, transientSize = null, transientMode = null;
-function clearTransientSettings() { transientPc = null; transientSize = null; transientMode = null; }
+let transientPc = null, transientSize = null;
+function clearTransientSettings() { transientPc = null; transientSize = null; }
 
-// overridePc / overrideSize / overrideMode は「その場だけの表示」。
+// overridePc / overrideSize は「その場だけの表示」。
 // 対局中に選んでも確定させないため、保存せず見た目だけ切り替える。
-function syncSettings(overridePc, overrideSize, overrideMode) {
+function syncSettings(overridePc, overrideSize) {
   if (overridePc != null) transientPc = overridePc;
   if (overrideSize != null) transientSize = overrideSize;
-  if (overrideMode != null) transientMode = overrideMode;
   const showPc = transientPc != null ? transientPc : shownPlayerCount();
   const showSize = transientSize != null ? transientSize : shownSize();
   document.querySelectorAll('#playerCountBtns .opt').forEach(b => {
@@ -76,12 +75,7 @@ function syncSettings(overridePc, overrideSize, overrideMode) {
     b.classList.toggle('on', +b.dataset.v === showSize);
     b.disabled = mode === 'online' && !!roomCode && !isHost;
   });
-  // 対局中は「いま対局中のモード」を出す。選んだだけの予約は次局で反映される。
-  const showMode = transientMode || (isMatchRunning() ? mode : selectedMode);
-  document.querySelectorAll('#modeBtns .opt').forEach(b => b.classList.toggle('on', b.dataset.v === showMode));
-  $('onlineBox').classList.toggle('hidden', showMode !== 'online');
   const participantView = mode === 'online' && boardView === 'participant';
-  $('onlineRoleConfig').classList.toggle('hidden', showMode !== 'online');
   $('seatBox').classList.toggle('hidden', participantView);
   ['boardSizeConfig', 'playerCountConfig', 'aiModeConfig', 'soundConfig'].forEach(id => $(id).classList.toggle('hidden', participantView));
   const bulkMode = typeof currentAIMode === 'function' ? currentAIMode() : 'fast';
@@ -92,10 +86,6 @@ function syncSettings(overridePc, overrideSize, overrideMode) {
     b.disabled = !canManageRoom();
   });
   $('btnNew').classList.toggle('hidden', participantView);
-  $('hostRoomSection').classList.toggle('hidden', participantView);
-  $('joinRoomSection').classList.toggle('hidden', !participantView);
-  $('btnHostBoard').classList.toggle('on', !participantView);
-  $('btnParticipantBoard').classList.toggle('on', participantView);
   $('seatBtns').innerHTML = '';
   for (let p = 1; p <= showPc; p++) {
     const row = document.createElement('div'); row.className = 'flex items-center gap-1.5';
@@ -131,9 +121,6 @@ function syncSettings(overridePc, overrideSize, overrideMode) {
   }
   document.querySelectorAll('[data-bulk]').forEach(b => b.disabled = !canManageRoom());
   $('btnSound').textContent = snd.on ? 'ON' : 'OFF'; $('btnSound').classList.toggle('on', snd.on);
-  $('btnCreate').disabled = !!(mode === 'online' && roomCode && !isHost);
-  $('btnJoin').disabled = !!(mode === 'online' && isHost);
-  document.querySelectorAll('[data-board-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.boardView === boardView)));
   renderRoomUI();
 }
 document.querySelectorAll('#playerCountBtns .opt').forEach(b => b.onclick = () => {
@@ -148,25 +135,14 @@ document.querySelectorAll('#playerCountBtns .opt').forEach(b => b.onclick = () =
   const old = playerCount; playerCount = next;
   for (let p = old + 1; p <= playerCount; p++) if (!seats[p]) seats[p] = 'human';
   for (let p = playerCount + 1; p <= 6; p++) if (seatOwners[p]) releaseSeat(p);
-  syncSettings(); save(); if (mode === 'online' && isHost) sync();
+  syncSettings(); save(); roomConfigChanged();
 });
 document.querySelectorAll('#sizeBtns .opt').forEach(b => b.onclick = () => {
   if (mode === 'online' && roomCode && !isHost) return;
   snd.click();
   const next = +b.dataset.v;
   if (isMatchRunning()) { syncSettings(null, next); return; } // 対局中は表示だけ
-  pendingSize = next; syncSettings(); save(); if (mode === 'online' && isHost) sync();
-});
-// モードの選択は「予約」に留める。ここで対局や接続に手を出すと、
-// まだ何も決めていないのに盤面が消えたり切断されたりする。
-// 実際の切り替えは「ニューゲームスタート」(reset) のときに確定する。
-document.querySelectorAll('#modeBtns .opt').forEach(b => b.onclick = () => {
-  snd.click();
-  if (isMatchRunning()) { syncSettings(null, null, b.dataset.v); return; } // 対局中は表示だけ
-  if (selectedMode === b.dataset.v) return;
-  selectedMode = b.dataset.v;
-  if (selectedMode !== 'online') boardView = 'host';
-  syncSettings();
+  pendingSize = next; syncSettings(); save(); roomConfigChanged();
 });
 document.querySelectorAll('[data-bulk]').forEach(b => b.onclick = () => setAllSeatModes(b.dataset.bulk));
 document.querySelectorAll('#aiModeBtns .opt').forEach(b => b.onclick = () => {
@@ -175,8 +151,6 @@ document.querySelectorAll('#aiModeBtns .opt').forEach(b => b.onclick = () => {
   if (typeof setAIMode === 'function') setAIMode(b.dataset.aiMode);
   syncSettings(); save();
 });
-$('btnHostBoard').onclick = () => { boardView = 'host'; syncSettings(); };
-$('btnParticipantBoard').onclick = () => { boardView = 'participant'; syncSettings(); };
 $('btnSound').onclick = () => { snd.on = !snd.on; syncSettings(); snd.click(); save(); };
 $('btnOpenSettings').onclick = () => { snd.click(); clearTransientSettings(); syncSettings(); $('setModal').classList.remove('hidden'); if (typeof autoPass === 'function' && autoPass()) autoPass().update(); };
 $('btnOpenRules').onclick = () => { snd.click(); $('rulesModal').classList.remove('hidden'); if (typeof autoPass === 'function' && autoPass()) autoPass().update(); };
@@ -213,20 +187,12 @@ function buildThemes() {
   });
 }
 function reset() {
-  if (mode === 'online' && !isHost) { $('roomSt').textContent = '新規対局はホストが開始します'; return false; }
+  if (mode === 'online' && !isHost) return false;
   // 対局中に選んだ「その場だけの表示」をここで確定する。
   // 表示だけ変えて新規対局を押した場合は、その選択で始めたいのが自然なため。
   if (transientPc != null) { playerCount = transientPc; for (let p = 1; p <= playerCount; p++) if (!seats[p]) seats[p] = 'human'; }
   if (transientSize != null) pendingSize = transientSize;
-  if (transientMode != null) selectedMode = transientMode;
   clearTransientSettings();
-  // 選択中のモードをここで確定する(モードを選んだだけでは対局に影響しない)
-  if (selectedMode !== mode) {
-    if (aiBusy) cancelAI();
-    if (mode === 'online') closePeer();
-    mode = (isHost || !roomCode) ? selectedMode : mode;
-    if (mode === 'local' && roomCode) { roomCode = null; isHost = false; }
-  }
   // リプレイ表示中なら先に解除する(盤面がリプレイのまま裏で対局が始まるのを防ぐ)
   if (typeof window.HexagoReplayUI !== 'undefined' && window.HexagoReplayUI.reset) window.HexagoReplayUI.reset();
   if (typeof clearAutoPass === 'function') clearAutoPass();

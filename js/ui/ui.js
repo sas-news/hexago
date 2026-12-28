@@ -1,12 +1,14 @@
 // ===== UI =====
-function canUndo() {
-  if (G.over || G.phase !== 'playing' || !G.hist.length || aiBusy) return false;
-  const top = G.hist[G.hist.length - 1];
-  if (mode === 'online') { let k = G.hist.length - 1; while (k >= 0 && aiSeatOf(G.hist[k].by)) k--; return k >= 0 && G.hist[k].by === myRole; }
+// role: オンラインで取り消しを求めている席(省略時は自分)
+function canUndo(role) {
+  if (G.over || G.phase !== 'playing' || !G.hist.length || (aiBusy && !role)) return false;
+  if (mode === 'online') { let k = G.hist.length - 1; while (k >= 0 && aiSeatOf(G.hist[k].by)) k--; return k >= 0 && G.hist[k].by === (role || myRole); }
   return seats[G.turn] === 'human' || seats.slice(1, (G.playerCount || playerCount) + 1).includes('human');
 }
-function undo() {
-  if (!canUndo()) return;
+function undo(role) {
+  if (!canUndo(role)) return;
+  // 参加者は局面を直接戻さず、ホストに頼む(ホストが戻した局面が全員に届く)
+  if (mode === 'online' && !isHost) { if (hostConn && hostConn.open) hostConn.send({ t: 'undo' }); return; }
   ensureGameRecord(); clearAutoPass();
   let s = G.hist.pop();
   while (aiSeatOf(s.by) && G.hist.length) s = G.hist.pop();
@@ -61,6 +63,7 @@ function updateUI() {
     } else deadCountEl.textContent = '';
   }
   $('bnResult').classList.toggle('hidden', !G.over);
+  updateNetBar();
   render();
 }
 
@@ -76,7 +79,7 @@ function renderModeBadge() {
   const el = $('modeBadge');
   if (!el) return;
   if (mode === 'online') {
-    el.textContent = `オンライン ${myRole ? playerDisplayName(myRole) : 'プール / 観戦'}`;
+    el.textContent = myRole ? `あなた: ${playerDisplayName(myRole)}` : (joinedOnce || isHost ? '観戦中' : '接続中');
     el.classList.remove('mode-seats');
     return;
   }

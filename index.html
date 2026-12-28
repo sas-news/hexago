@@ -10,7 +10,20 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>HEXAGO</title>
+<title>HEXAGO - 3人から打てる六角形の囲碁</title>
+<meta name="description" content="六角形の盤で打つ、2〜6人用の囲碁。1位は残り全員に狙われる。無料・登録不要で、リンクを送るだけで友達と対戦。ひとりでもAIとすぐ打てます。">
+<link rel="canonical" href="https://sas-news.github.io/hexago/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="HEXAGO">
+<meta property="og:url" content="https://sas-news.github.io/hexago/">
+<meta property="og:title" content="HEXAGO - 3人から打てる六角形の囲碁">
+<meta property="og:description" content="1位は残り全員に狙われる。無料・登録不要、リンクを送るだけで友達と対戦。">
+<meta property="og:image" content="https://sas-news.github.io/hexago/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="六角形の盤に4色の石が並ぶ HEXAGO の対局">
+<meta property="og:locale" content="ja_JP">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="alternate" type="application/json" href="./agent.json" title="Agent API specification">
 <link rel="alternate" type="text/plain" href="./llms.txt" title="LLM summary">
 <!-- favicon: Safari/iPad は .ico と PNG を優先するので、SVG は最後に置く -->
@@ -204,12 +217,20 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
 #dmg .dmg-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
 /* 数字は桁数が変わっても幅が動かないよう等幅にする */
 #dmg .dmg-item strong{font-variant-numeric:tabular-nums}
+
+/* ===== 友達と対戦 ===== */
+.btn-friends{background:var(--accent);color:var(--accent-tx)}
+.opt:disabled{opacity:.4}
+.opt.on:disabled{opacity:.75}
+.opt-sm{padding:5px 10px;font-size:12px}
+.room-row{display:flex;align-items:center;gap:.5rem;padding:.45rem .65rem;border:1px solid #e5e5e5;border-radius:8px;min-height:44px}
+#netBar.is-mine{background:var(--accent);color:var(--accent-tx);border-color:transparent}
 </style>
 </head>
 <body class="min-h-screen flex flex-col items-center justify-between p-3 sm:p-6 select-none">
 <div id="appShell" class="w-full max-w-xl flex flex-col items-center gap-4 sm:gap-5">
   <header class="w-full grid grid-cols-[1fr_auto_1fr] items-center pt-1">
-    <div aria-hidden="true"></div>
+    <button id="btnFriends" type="button" class="btn-friends justify-self-start px-3 py-2 text-xs sm:text-sm font-bold rounded-full whitespace-nowrap active:scale-95 transition-all">友達と対戦</button>
     <h1 class="text-2xl sm:text-3xl font-extrabold tracking-wider text-center">HEXAGO</h1>
     <div class="flex items-center gap-1 justify-self-end">
     <button id="btnOpenRecord" type="button" title="盤面・棋譜の保存と読み込み" aria-label="盤面・棋譜の保存と読み込み" class="w-9 h-9 flex items-center justify-center rounded-full text-current opacity-60 hover:opacity-90 hover:bg-black/5 active:scale-95 transition-all">
@@ -231,6 +252,12 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
       <div class="flex-1 min-w-0 flex flex-col gap-1"><span class="opacity-70">現在の石数:</span><span id="dmg" class="grid gap-x-2 gap-y-1 min-w-0"></span></div>
       <div class="flex items-center gap-1.5"><span class="opacity-70">コミ:</span><span class="font-bold">なし</span></div>
     </div>
+  </div>
+
+  <div id="netBar" class="hidden w-full card rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-center" aria-live="polite"></div>
+  <div id="firstHint" class="hidden w-full card rounded-xl px-3 py-2.5 text-xs sm:text-sm flex items-start gap-2">
+    <p class="flex-1 leading-relaxed"><strong>あなたは黒、相手はAI 2人。</strong>空いている交点をタップして打ちます。最後に「自分の石＋囲んだ場所」が一番多い人の勝ち。<button id="btnHintRules" type="button" class="underline font-bold">ルール</button></p>
+    <button id="btnHintClose" type="button" aria-label="閉じる" class="w-7 h-7 shrink-0 rounded-full opacity-60 hover:opacity-90 text-base font-bold">×</button>
   </div>
 
   <!-- 盤面 + (リプレイ時のみ) 横パネル。横画面では左右に収まる -->
@@ -338,25 +365,82 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
   </div>
 </div>
 
+<!-- friends (online room) modal -->
+<div id="friendModal" role="dialog" aria-modal="true" aria-labelledby="friendTitle" class="modal-shell fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 hidden">
+  <div class="modal-card bg-white text-neutral-900 p-5 sm:p-6 max-w-md w-full rounded-2xl shadow-2xl flex flex-col gap-4 border border-neutral-200 overflow-y-auto">
+    <div class="flex items-center justify-between border-b pb-3 border-neutral-200">
+      <h2 id="friendTitle" class="text-xl font-bold">友達と対戦</h2>
+      <button id="btnCloseFriends" type="button" aria-label="閉じる" class="w-10 h-10 flex items-center justify-center rounded-full text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 text-xl font-bold">×</button>
+    </div>
+    <p id="friendMsg" role="status" class="text-sm font-bold text-red-700 empty:hidden"></p>
+
+    <div id="friendEntry" class="flex flex-col gap-4">
+      <div class="flex flex-col gap-1.5">
+        <label for="nickIn" class="text-xs font-bold text-neutral-600">あなたの名前（5字まで・空欄でもOK）</label>
+        <input id="nickIn" maxlength="5" autocomplete="off" class="w-full px-3 py-2.5 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:border-neutral-900">
+      </div>
+      <div class="flex flex-col gap-2">
+        <label id="keepBoardRow" class="hidden text-xs text-neutral-700 flex items-center gap-2"><input id="keepBoard" type="checkbox"> いまの盤面の続きから始める</label>
+        <button id="btnCreate" type="button" class="w-full py-3 bg-neutral-900 hover:bg-neutral-800 text-white text-sm font-bold rounded-xl">部屋を作って友達を呼ぶ</button>
+        <details class="text-xs text-neutral-600">
+          <summary class="cursor-pointer select-none">部屋のコードを自分で決める</summary>
+          <input id="hostRoomId" maxlength="32" autocomplete="off" aria-label="部屋のコード" placeholder="英数字と - _（空欄なら自動）" class="w-full px-3 py-2.5 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:border-neutral-900 mt-2 font-mono uppercase">
+        </details>
+      </div>
+      <div class="border-t border-neutral-200 pt-4 flex flex-col gap-1.5">
+        <label for="roomIn" class="text-xs font-bold text-neutral-600">コードをもらった人はこちら</label>
+        <div class="flex gap-2">
+          <input id="roomIn" autocomplete="off" placeholder="コードか招待リンク" class="flex-1 min-w-0 px-3 py-2.5 border border-neutral-300 rounded-lg text-sm font-mono focus:outline-none focus:border-neutral-900">
+          <button id="btnJoin" type="button" class="px-5 bg-neutral-800 hover:bg-neutral-700 text-white text-sm font-bold rounded-lg">入る</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="friendRoom" class="hidden flex flex-col gap-4">
+      <p id="roomSt" role="status" class="hidden text-sm font-bold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg p-2.5"></p>
+      <div id="roomReady" class="flex flex-col gap-4">
+        <div class="flex flex-col gap-2">
+          <span class="text-xs font-bold text-neutral-600">このリンクを送ると、開くだけで参加できます</span>
+          <input id="inviteUrl" readonly aria-label="招待リンク" class="w-full text-xs font-mono px-3 py-2.5 border border-neutral-300 rounded-lg bg-neutral-50">
+          <div class="flex gap-2">
+            <button id="btnInviteCopy" type="button" class="flex-1 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-bold rounded-xl">リンクをコピー</button>
+            <button id="btnInviteShare" type="button" class="flex-1 py-2.5 border border-emerald-700 text-emerald-800 text-sm font-bold rounded-xl">アプリで送る</button>
+          </div>
+          <span class="text-xs text-neutral-600">コード: <strong id="roomCodeText" class="font-mono text-sm tracking-wider"></strong></span>
+        </div>
+        <div class="flex flex-col gap-1.5">
+          <span class="text-xs font-bold text-neutral-600">席（来た順に自動で着きます）</span>
+          <div id="roomSeatBtns" class="flex flex-col gap-1.5 text-sm"></div>
+          <p id="roomPool" class="text-xs text-neutral-600 empty:hidden"></p>
+        </div>
+        <div class="flex items-center gap-2">
+          <label for="roomNick" class="text-xs font-bold text-neutral-600 shrink-0">あなたの名前</label>
+          <input id="roomNick" maxlength="5" autocomplete="off" class="flex-1 min-w-0 px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:border-neutral-900">
+          <button id="btnRoomNick" type="button" class="opt opt-sm shrink-0">変更</button>
+        </div>
+        <p id="roomRule" class="text-sm text-neutral-700"></p>
+        <div id="roomCountBox" class="flex flex-col gap-1.5">
+          <span class="text-xs font-bold text-neutral-600">人数（足りなければ自動で増えます）</span>
+          <div class="grid grid-cols-5 gap-2" id="roomCountBtns"><button type="button" data-count="2" class="opt">2人</button><button type="button" data-count="3" class="opt">3人</button><button type="button" data-count="4" class="opt">4人</button><button type="button" data-count="5" class="opt">5人</button><button type="button" data-count="6" class="opt">6人</button></div>
+        </div>
+        <div id="roomSizeBox" class="flex flex-col gap-1.5">
+          <span class="text-xs font-bold text-neutral-600">盤の大きさ</span>
+          <div class="grid grid-cols-4 gap-2" id="roomSizeBtns"><button type="button" data-v="9" class="opt">9路</button><button type="button" data-v="13" class="opt">13路</button><button type="button" data-v="19" class="opt">19路</button><button type="button" data-v="25" class="opt">25路</button></div>
+        </div>
+        <button id="btnRoomStart" type="button" class="w-full py-3 bg-neutral-900 hover:bg-neutral-800 text-white text-sm font-bold rounded-xl">対局を始める</button>
+        <p id="roomWait" class="hidden text-sm font-bold text-center text-neutral-700">ホストが始めるのを待っています…</p>
+      </div>
+      <button id="btnLeaveRoom" type="button" class="w-full py-2 text-xs font-bold text-red-700 border border-red-300 hover:bg-red-50 rounded-xl">部屋を出る</button>
+    </div>
+  </div>
+</div>
+
 <!-- settings modal -->
 <div id="setModal" class="modal-shell fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 hidden">
   <div class="modal-card bg-white text-neutral-900 p-5 sm:p-6 max-w-md w-full rounded-2xl shadow-2xl flex flex-col gap-5 border border-neutral-200 overflow-y-auto">
     <div class="flex items-center justify-between border-b pb-3 border-neutral-200">
       <h2 class="text-xl font-bold">ゲーム設定</h2>
       <button id="btnCloseSettings" aria-label="閉じる" class="w-10 h-10 flex items-center justify-center rounded-full text-neutral-600 hover:text-neutral-900 hover:bg-neutral-100 text-xl font-bold shrink-0"><svg aria-hidden="true" class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-    </div>
-    <div id="modeConfig" class="flex flex-col gap-1.5">
-      <label class="text-xs font-bold tracking-wider text-neutral-500">対戦モード</label>
-      <div class="grid grid-cols-2 gap-2" id="modeBtns">
-        <button data-v="local" class="opt">ローカル対戦</button><button data-v="online" class="opt">オンライン対戦</button>
-      </div>
-    </div>
-    <div id="onlineRoleConfig" class="flex flex-col gap-1.5 hidden">
-      <label class="text-xs font-bold tracking-wider text-neutral-500">オンラインでの役割</label>
-      <div class="grid grid-cols-2 gap-2" id="boardViewToggle">
-        <button type="button" id="btnHostBoard" data-board-view="host" class="opt">ホスト</button>
-        <button type="button" id="btnParticipantBoard" data-board-view="participant" class="opt">参加者</button>
-      </div>
     </div>
     <div id="boardSizeConfig" class="flex flex-col gap-1.5">
       <label class="text-xs font-bold tracking-wider text-neutral-500">盤面サイズ (1方向の路数)</label>
@@ -365,7 +449,7 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
       </div>
     </div>
     <div id="playerCountConfig" class="flex flex-col gap-1.5">
-      <label class="text-xs font-bold tracking-wider text-neutral-500">部屋設定：参加人数</label>
+      <label class="text-xs font-bold tracking-wider text-neutral-500">人数</label>
       <div class="grid grid-cols-5 gap-2" id="playerCountBtns">
         <button data-count="2" class="opt">2人</button><button data-count="3" class="opt">3人</button><button data-count="4" class="opt">4人</button><button data-count="5" class="opt">5人</button><button data-count="6" class="opt">6人</button>
       </div>
@@ -386,34 +470,6 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
         <button type="button" data-ai-mode="deep" class="opt">長考</button>
       </div>
       <p class="text-[11px] leading-relaxed text-neutral-500">盤サイズに合わせて思考時間を自動調整します。AIボタンを繰り返しタップすると席ごとにテンポを切り替えられます。</p>
-    </div>
-    <div id="onlineBox" class="p-3 bg-neutral-50 rounded-xl border border-neutral-200 flex flex-col gap-3 hidden text-xs">
-      <div id="hostRoomSection" class="flex flex-col gap-1.5">
-        <span class="font-bold text-neutral-700">部屋を作る（対局中でも作成できます）</span>
-        <label for="hostNickname" class="text-neutral-600">ホストのニックネーム（5字以内）</label>
-        <input id="hostNickname" maxlength="5" placeholder="例：ホスト" class="w-full px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:border-neutral-900">
-        <label for="hostRoomId" class="text-neutral-600">設定するルームID（英数字・ハイフン・アンダースコア）</label>
-        <input id="hostRoomId" maxlength="32" autocomplete="off" placeholder="例：my-room_01" class="w-full px-3 py-2 border border-neutral-300 rounded-lg text-center font-mono text-sm uppercase focus:outline-none focus:border-neutral-900">
-        <button id="btnCreate" class="py-2 bg-neutral-900 text-white font-bold rounded-lg hover:bg-neutral-800">このIDでルーム作成</button>
-      </div>
-      <div id="joinRoomSection" class="border-t border-neutral-200 pt-3 flex flex-col gap-1.5 hidden">
-        <span class="font-bold text-neutral-700">部屋に参加</span>
-        <label for="roomIn" class="text-neutral-600">ルームID</label>
-        <input id="roomIn" maxlength="32" autocomplete="off" placeholder="ルームID" class="w-full px-3 py-2 border border-neutral-300 rounded-lg text-center font-mono text-sm uppercase focus:outline-none focus:border-neutral-900">
-        <label for="nickIn" class="text-neutral-600">ニックネーム（5字以内）</label>
-        <div class="flex gap-2">
-          <input id="nickIn" maxlength="5" placeholder="ニックネーム" class="flex-1 min-w-0 px-3 py-2 border border-neutral-300 rounded-lg text-sm focus:outline-none focus:border-neutral-900">
-          <button id="btnJoin" class="px-4 py-2 bg-neutral-800 text-white font-bold rounded-lg hover:bg-neutral-700">入室</button>
-        </div>
-        <p class="text-[11px] text-neutral-500 leading-relaxed">入室しただけでは観戦プールに入るだけです。下のプレイヤー枠から参加する席を選んでください。</p>
-      </div>
-      <div class="border-t border-neutral-200 pt-3 flex flex-col gap-2">
-        <div id="roomSt" class="text-center font-bold text-neutral-700 break-words"></div>
-        <div class="flex items-center justify-between"><span class="font-bold text-neutral-700">参加者プール</span><span class="text-neutral-500">着席するまでは観戦</span></div>
-        <div id="roomPool" class="flex flex-col gap-1.5"></div>
-        <div class="font-bold text-neutral-700 pt-1">プレイヤーとして参加する席</div>
-        <div id="roomSeatBtns" class="flex flex-col gap-1.5"></div>
-      </div>
     </div>
     <div id="soundConfig" class="flex items-center justify-between pt-1">
       <span class="text-sm font-bold text-neutral-700">効果音 (SE)</span>
@@ -5800,14 +5856,14 @@ function renderReplay(pos) {
 }
 
 // --- ./js/ui/ui.js ---
-function canUndo() {
-  if (G.over || G.phase !== 'playing' || !G.hist.length || aiBusy) return false;
-  const top = G.hist[G.hist.length - 1];
-  if (mode === 'online') { let k = G.hist.length - 1; while (k >= 0 && aiSeatOf(G.hist[k].by)) k--; return k >= 0 && G.hist[k].by === myRole; }
+function canUndo(role) {
+  if (G.over || G.phase !== 'playing' || !G.hist.length || (aiBusy && !role)) return false;
+  if (mode === 'online') { let k = G.hist.length - 1; while (k >= 0 && aiSeatOf(G.hist[k].by)) k--; return k >= 0 && G.hist[k].by === (role || myRole); }
   return seats[G.turn] === 'human' || seats.slice(1, (G.playerCount || playerCount) + 1).includes('human');
 }
-function undo() {
-  if (!canUndo()) return;
+function undo(role) {
+  if (!canUndo(role)) return;
+  if (mode === 'online' && !isHost) { if (hostConn && hostConn.open) hostConn.send({ t: 'undo' }); return; }
   ensureGameRecord(); clearAutoPass();
   let s = G.hist.pop();
   while (aiSeatOf(s.by) && G.hist.length) s = G.hist.pop();
@@ -5857,6 +5913,7 @@ function updateUI() {
     } else deadCountEl.textContent = '';
   }
   $('bnResult').classList.toggle('hidden', !G.over);
+  updateNetBar();
   render();
 }
 function seatToggleEnabled() {
@@ -5868,7 +5925,7 @@ function renderModeBadge() {
   const el = $('modeBadge');
   if (!el) return;
   if (mode === 'online') {
-    el.textContent = `オンライン ${myRole ? playerDisplayName(myRole) : 'プール / 観戦'}`;
+    el.textContent = myRole ? `あなた: ${playerDisplayName(myRole)}` : (joinedOnce || isHost ? '観戦中' : '接続中');
     el.classList.remove('mode-seats');
     return;
   }
@@ -6196,7 +6253,7 @@ if ($('recordFile')) $('recordFile').onchange = () => {
 };
 
 // --- ./js/ui/modals.js ---
-const MODAL_IDS = ['recordModal', 'setModal', 'undoModal', 'rulesModal', 'resModal', 'photoModal', 'shareModal'];
+const MODAL_IDS = ['recordModal', 'friendModal', 'setModal', 'undoModal', 'rulesModal', 'resModal', 'photoModal', 'shareModal'];
 function modalEl(id) { return document.getElementById(id); }
 function visibleModals() {
   return MODAL_IDS.map(modalEl).filter(el => el && !el.classList.contains('hidden'));
@@ -6341,12 +6398,11 @@ function setAllSeatModes(value) {
 }
 function shownPlayerCount() { return isMatchRunning() ? (G.playerCount || playerCount) : playerCount; }
 function shownSize() { return isMatchRunning() ? G.size : pendingSize; }
-let transientPc = null, transientSize = null, transientMode = null;
-function clearTransientSettings() { transientPc = null; transientSize = null; transientMode = null; }
-function syncSettings(overridePc, overrideSize, overrideMode) {
+let transientPc = null, transientSize = null;
+function clearTransientSettings() { transientPc = null; transientSize = null; }
+function syncSettings(overridePc, overrideSize) {
   if (overridePc != null) transientPc = overridePc;
   if (overrideSize != null) transientSize = overrideSize;
-  if (overrideMode != null) transientMode = overrideMode;
   const showPc = transientPc != null ? transientPc : shownPlayerCount();
   const showSize = transientSize != null ? transientSize : shownSize();
   document.querySelectorAll('#playerCountBtns .opt').forEach(b => {
@@ -6357,11 +6413,7 @@ function syncSettings(overridePc, overrideSize, overrideMode) {
     b.classList.toggle('on', +b.dataset.v === showSize);
     b.disabled = mode === 'online' && !!roomCode && !isHost;
   });
-  const showMode = transientMode || (isMatchRunning() ? mode : selectedMode);
-  document.querySelectorAll('#modeBtns .opt').forEach(b => b.classList.toggle('on', b.dataset.v === showMode));
-  $('onlineBox').classList.toggle('hidden', showMode !== 'online');
   const participantView = mode === 'online' && boardView === 'participant';
-  $('onlineRoleConfig').classList.toggle('hidden', showMode !== 'online');
   $('seatBox').classList.toggle('hidden', participantView);
   ['boardSizeConfig', 'playerCountConfig', 'aiModeConfig', 'soundConfig'].forEach(id => $(id).classList.toggle('hidden', participantView));
   const bulkMode = typeof currentAIMode === 'function' ? currentAIMode() : 'fast';
@@ -6372,10 +6424,6 @@ function syncSettings(overridePc, overrideSize, overrideMode) {
     b.disabled = !canManageRoom();
   });
   $('btnNew').classList.toggle('hidden', participantView);
-  $('hostRoomSection').classList.toggle('hidden', participantView);
-  $('joinRoomSection').classList.toggle('hidden', !participantView);
-  $('btnHostBoard').classList.toggle('on', !participantView);
-  $('btnParticipantBoard').classList.toggle('on', participantView);
   $('seatBtns').innerHTML = '';
   for (let p = 1; p <= showPc; p++) {
     const row = document.createElement('div'); row.className = 'flex items-center gap-1.5';
@@ -6411,9 +6459,6 @@ function syncSettings(overridePc, overrideSize, overrideMode) {
   }
   document.querySelectorAll('[data-bulk]').forEach(b => b.disabled = !canManageRoom());
   $('btnSound').textContent = snd.on ? 'ON' : 'OFF'; $('btnSound').classList.toggle('on', snd.on);
-  $('btnCreate').disabled = !!(mode === 'online' && roomCode && !isHost);
-  $('btnJoin').disabled = !!(mode === 'online' && isHost);
-  document.querySelectorAll('[data-board-view]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.boardView === boardView)));
   renderRoomUI();
 }
 document.querySelectorAll('#playerCountBtns .opt').forEach(b => b.onclick = () => {
@@ -6427,22 +6472,14 @@ document.querySelectorAll('#playerCountBtns .opt').forEach(b => b.onclick = () =
   const old = playerCount; playerCount = next;
   for (let p = old + 1; p <= playerCount; p++) if (!seats[p]) seats[p] = 'human';
   for (let p = playerCount + 1; p <= 6; p++) if (seatOwners[p]) releaseSeat(p);
-  syncSettings(); save(); if (mode === 'online' && isHost) sync();
+  syncSettings(); save(); roomConfigChanged();
 });
 document.querySelectorAll('#sizeBtns .opt').forEach(b => b.onclick = () => {
   if (mode === 'online' && roomCode && !isHost) return;
   snd.click();
   const next = +b.dataset.v;
   if (isMatchRunning()) { syncSettings(null, next); return; } // 対局中は表示だけ
-  pendingSize = next; syncSettings(); save(); if (mode === 'online' && isHost) sync();
-});
-document.querySelectorAll('#modeBtns .opt').forEach(b => b.onclick = () => {
-  snd.click();
-  if (isMatchRunning()) { syncSettings(null, null, b.dataset.v); return; } // 対局中は表示だけ
-  if (selectedMode === b.dataset.v) return;
-  selectedMode = b.dataset.v;
-  if (selectedMode !== 'online') boardView = 'host';
-  syncSettings();
+  pendingSize = next; syncSettings(); save(); roomConfigChanged();
 });
 document.querySelectorAll('[data-bulk]').forEach(b => b.onclick = () => setAllSeatModes(b.dataset.bulk));
 document.querySelectorAll('#aiModeBtns .opt').forEach(b => b.onclick = () => {
@@ -6451,8 +6488,6 @@ document.querySelectorAll('#aiModeBtns .opt').forEach(b => b.onclick = () => {
   if (typeof setAIMode === 'function') setAIMode(b.dataset.aiMode);
   syncSettings(); save();
 });
-$('btnHostBoard').onclick = () => { boardView = 'host'; syncSettings(); };
-$('btnParticipantBoard').onclick = () => { boardView = 'participant'; syncSettings(); };
 $('btnSound').onclick = () => { snd.on = !snd.on; syncSettings(); snd.click(); save(); };
 $('btnOpenSettings').onclick = () => { snd.click(); clearTransientSettings(); syncSettings(); $('setModal').classList.remove('hidden'); if (typeof autoPass === 'function' && autoPass()) autoPass().update(); };
 $('btnOpenRules').onclick = () => { snd.click(); $('rulesModal').classList.remove('hidden'); if (typeof autoPass === 'function' && autoPass()) autoPass().update(); };
@@ -6486,17 +6521,10 @@ function buildThemes() {
   });
 }
 function reset() {
-  if (mode === 'online' && !isHost) { $('roomSt').textContent = '新規対局はホストが開始します'; return false; }
+  if (mode === 'online' && !isHost) return false;
   if (transientPc != null) { playerCount = transientPc; for (let p = 1; p <= playerCount; p++) if (!seats[p]) seats[p] = 'human'; }
   if (transientSize != null) pendingSize = transientSize;
-  if (transientMode != null) selectedMode = transientMode;
   clearTransientSettings();
-  if (selectedMode !== mode) {
-    if (aiBusy) cancelAI();
-    if (mode === 'online') closePeer();
-    mode = (isHost || !roomCode) ? selectedMode : mode;
-    if (mode === 'local' && roomCode) { roomCode = null; isHost = false; }
-  }
   if (typeof window.HexagoReplayUI !== 'undefined' && window.HexagoReplayUI.reset) window.HexagoReplayUI.reset();
   if (typeof clearAutoPass === 'function') clearAutoPass();
   build(pendingSize); G = newG(pendingSize);
@@ -6527,7 +6555,27 @@ function validateRoomId(raw) {
   if (value.length > 32 || !/^[A-Za-z0-9_-]+$/.test(value)) return { ok: false, message: 'ルームIDは英数字・ハイフン・アンダースコアの1〜32文字で指定してください。' };
   return { ok: true, value: value.toUpperCase() };
 }
+function makeRoomCode() {
+  const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  return Array.from(crypto.getRandomValues(new Uint8Array(6)), v => chars[v % chars.length]).join('');
+}
+function clientId() {
+  const KEY_CID = 'hexago-client-id';
+  let id = null;
+  try { id = sessionStorage.getItem(KEY_CID); } catch (e) { }
+  if (!/^[0-9a-f]{32}$/.test(id || '')) {
+    id = Array.from(crypto.getRandomValues(new Uint8Array(16)), v => v.toString(16).padStart(2, '0')).join('');
+    try { sessionStorage.setItem(KEY_CID, id); } catch (e) { }
+  }
+  return id;
+}
+let peerCids = Object.create(null), seatCids = Array(7).fill(null);
+let roomOpened = false;   // ホスト: 一度でも部屋を開けたか
+let autoRoomCode = false; // ホスト: コードを自動で決めたか(使用中なら別のコードで開き直す)
+let joinedOnce = false, joinMisses = 0; // 参加者: 一度でも入室できたか
 function resetRoomData() {
+  peerCids = Object.create(null); seatCids = Array(7).fill(null);
+  roomOpened = false; joinedOnce = false; joinMisses = 0;
   seatOwners = Array(7).fill(null); seatNicknames = ['', '', '', '', '', '', ''];
   roomPool = Object.create(null); disconnectedNicknames = Object.create(null);
 }
@@ -6542,9 +6590,7 @@ function closePeer() {
   if (peer) { peer.__ignoreNet = true; try { peer.destroy(); } catch (e) { } peer = null; }
   myRole = null; isHost = false; roomCode = null; myNickname = ''; netStatus = '';
   resetRoomData();
-  if ($('roomSt')) $('roomSt').textContent = '';
-  if ($('roomPool')) $('roomPool').innerHTML = '';
-  if ($('roomSeatBtns')) $('roomSeatBtns').innerHTML = '';
+  renderRoomUI();
 }
 const ONLINE_SESSION_KEY = 'hexago-online-session-v1';
 const NET_PING_MS = 4000;
@@ -6579,6 +6625,7 @@ function buildOnlineSession() {
     seatNicknames: seatNicknames.slice(0, 7),
     disconnectedNicknames: { ...disconnectedNicknames },
     seats: seats.slice(0, 7),
+    seatCids: isHost ? seatCids.slice(0, 7) : null,
     when: Date.now(),
   };
 }
@@ -6616,7 +6663,7 @@ function startHostPeer(code, nickname, opts) {
   });
   candidate.on('open', () => {
     if (peer !== candidate) return;
-    netRetryAttempt = 0;
+    netRetryAttempt = 0; roomOpened = true;
     if (!roomPool[LOCAL_HOST_ID]) roomPool[LOCAL_HOST_ID] = { nickname: myNickname, seat: null };
     else roomPool[LOCAL_HOST_ID].nickname = myNickname;
     if (Number.isInteger(myRole) && myRole > 0) {
@@ -6628,9 +6675,6 @@ function startHostPeer(code, nickname, opts) {
       G.aiSeats = Array.from({ length: (G.playerCount || playerCount) + 1 }, (_, p) => p > 0 && (seats[p] !== 'human' || !seatOwners[p]));
       G.aiSeat = G.aiSeats.findIndex((v, i) => i > 0 && v);
     }
-    $('hostNickname').value = $('hostNickname').value || myNickname;
-    $('hostRoomId').value = roomCode; $('roomIn').value = roomCode;
-    $('btnCreate').disabled = false;
     setNetStatus('');
     syncSettings(); updateUI(); renderRoomUI(); saveOnlineSession(); maybeAI(); sendSnapshot();
     requestWakeLock(); startHostHeartbeat();
@@ -6645,7 +6689,11 @@ function startHostPeer(code, nickname, opts) {
   candidate.on('error', err => {
     if (candidate.__ignoreNet || peer !== candidate) return;
     const type = err && err.type;
-    if (type === 'unavailable-id') setNetStatus('ルームIDを再取得しています…');
+    if (type === 'unavailable-id' && !roomOpened) {
+      if (autoRoomCode) { startHostPeer(makeRoomCode(), myNickname); return; }
+      leaveRoom('そのコードは使われています。別のコードにしてください。'); return;
+    }
+    if (type === 'unavailable-id') setNetStatus('部屋を開き直しています…');
     else if (type === 'peer-unavailable') return;
     else setNetStatus('通信エラー。復旧しています…');
     try { candidate.destroy(); } catch (e) { }
@@ -6705,7 +6753,12 @@ function startGuestPeer(code, nickname) {
   candidate.on('error', err => {
     if (candidate.__ignoreNet || peer !== candidate) return;
     const type = err && err.type;
-    if (type === 'peer-unavailable') { setNetStatus('ホストの復帰を待っています…'); scheduleGuestReconnect(); return; }
+    if (type === 'peer-unavailable') {
+      netConnecting = false; hostConn = null; joinMisses++;
+      setNetStatus(joinedOnce ? 'ホストの復帰を待っています…'
+        : joinMisses < 2 ? '部屋を探しています…' : '部屋が見つかりません。コードと、ホストが部屋を開いているかを確認してください。');
+      scheduleGuestReconnect(); return;
+    }
     try { candidate.destroy(); } catch (e) { }
     if (peer === candidate) peer = null;
     setNetStatus('通信エラー。再接続しています…');
@@ -6731,7 +6784,7 @@ function connectToHost() {
     if (hostConn !== c) return;
     netConnecting = false; netRetryAttempt = 0; lastHostMessageAt = Date.now();
     setNetStatus('入室しています…');
-    try { c.send({ t: 'hello', nickname: myNickname }); } catch (e) { }
+    try { c.send({ t: 'hello', nickname: myNickname, cid: clientId() }); } catch (e) { }
     renderRoomUI();
   });
   c.on('data', d => onConnData(c, d));
@@ -6796,7 +6849,8 @@ function onConnData(c, d) {
   }
   if (isHost) handleHostMessage(d, c);
   else if (d.t === 'snapshot') applySnapshot(d);
-  else if (d.t === 'notice') $('roomSt').textContent = d.message || '部屋からの通知があります。';
+  else if (d.t === 'closed') leaveRoom('ホストが部屋を閉じました。');
+  else if (d.t === 'notice') setNetStatus(String(d.message || '部屋からの通知があります。').slice(0, 80));
 }
 function hostHealthCheck() {
   if (mode !== 'online' || !isHost) return;
@@ -6843,13 +6897,15 @@ function resumeOnlineSession(sessionOverride) {
   seatOwners = Array(7).fill(null); roomPool = Object.create(null);
   myRole = Number.isInteger(s.myRole) && s.myRole > 0 ? s.myRole : null;
   if (isHost) {
+    roomOpened = true;
+    seatCids = Array.from({ length: 7 }, (_, i) => (s.seatCids && s.seatCids[i]) || null);
     roomPool[LOCAL_HOST_ID] = { nickname: myNickname, seat: null };
     if (myRole) { seatOwners[myRole] = LOCAL_HOST_ID; seats[myRole] = 'human'; roomPool[LOCAL_HOST_ID].seat = myRole; }
     for (let p = 1; p <= playerCount; p++) {
       if (p === myRole) continue;
       if (seatNicknames[p]) { seats[p] = 'ai'; disconnectedNicknames[p] = seatNicknames[p]; }
     }
-  } else { myRole = null; }
+  } else { myRole = null; joinedOnce = true; }
   G.aiSeats = Array.from({ length: playerCount + 1 }, (_, p) => p > 0 && (seats[p] !== 'human' || (isHost && !seatOwners[p])));
   G.aiSeat = G.aiSeats.findIndex((v, i) => i > 0 && v);
   setSeen(); syncSettings(); updateUI();
@@ -6879,7 +6935,7 @@ function sync(except) {
 function setRemoteRoleFromSnapshot() {
   if (!peer || isHost) return;
   myRole = null;
-  for (let p = 1; p <= Math.min(6, G?.playerCount || playerCount); p++) if (seatOwners[p] === peer.id) { myRole = p; break; }
+  for (let p = 1; p <= Math.min(6, G?.over ? playerCount : (G?.playerCount || playerCount)); p++) if (seatOwners[p] === peer.id) { myRole = p; break; }
 }
 function validRemoteGame(g) {
   if (!g || typeof g !== 'object' || ![9, 13, 19, 25].includes(g.size)) return false;
@@ -6891,7 +6947,7 @@ function validRemoteGame(g) {
 }
 function applySnapshot(data) {
   if (data.G && !validRemoteGame(data.G)) return;
-  const wasOver = !!G?.over;
+  const wasOver = !!G?.over, wasPlaying = joinedOnce && !!G && G.phase !== 'setup' && !G.over;
   if (data.G) G = data.G;
   if (data.playerCount) playerCount = Math.max(2, Math.min(6, data.playerCount));
   if (data.pendingSize) pendingSize = data.pendingSize;
@@ -6907,10 +6963,52 @@ function applySnapshot(data) {
   if (G && !G.aiSeats) G.aiSeats = Array.from({length: (G.playerCount || 3) + 1}, (_, p) => p > 0 && seats[p] !== 'human');
   if (G) G.aiSeat = G.aiSeats.findIndex((v, i) => i > 0 && v);
   setRemoteRoleFromSnapshot(); setSeen(); prev = -1;
+  joinedOnce = true; joinMisses = 0;
+  const me = peer && roomPool[peer.id];
+  if (me && me.nickname) myNickname = String(me.nickname).slice(0, 12);
+  if (!G.over && window.HexagoReplayUI && window.HexagoReplayView.active()) window.HexagoReplayUI.reset();
+  if (G.phase !== 'setup' && !G.over && !wasPlaying) closeModal($('friendModal'));
   if (G?.over && !wasOver && G.result) { showResult(); if (typeof autoOpenReplayOnEnd === 'function') autoOpenReplayOnEnd(); }
   if (!G?.over) $('resModal').classList.add('hidden');
   if (!isHost) setNetStatus('');
   syncSettings(); updateUI(); save();
+}
+function roomConfigChanged() {
+  if (mode !== 'online' || !isHost) return;
+  if (G && G.phase === 'setup') { build(pendingSize); G = newG(pendingSize); G.phase = 'setup'; setSeen(); prev = -1; resizeCanvas(); }
+  syncSettings(); updateUI(); save(); sync();
+}
+function uniqueNickname(name, exceptId) {
+  const used = new Set();
+  Object.keys(roomPool).forEach(id => { if (id !== exceptId) used.add(String(roomPool[id].nickname || '').toLowerCase()); });
+  Object.values(disconnectedNicknames).forEach(n => used.add(String(n || '').toLowerCase()));
+  const base = name || 'ゲスト';
+  if (name && !used.has(name.toLowerCase())) return name;
+  for (let k = name ? 2 : 1; ; k++) {
+    const tail = String(k), next = [...base].slice(0, 5 - tail.length).join('') + tail;
+    if (!used.has(next.toLowerCase())) return next;
+  }
+}
+function autoSeat(id) {
+  const item = roomPool[id];
+  if (!item || item.seat) return false;
+  const waiting = !G || G.phase === 'setup' || G.over;
+  const limit = waiting ? playerCount : Math.min(playerCount, G.playerCount);
+  let p = Array.from({ length: limit }, (_, i) => i + 1).find(q => !seatOwners[q] && seats[q] !== 'ai' && !disconnectedNicknames[q]);
+  if (!p && waiting && playerCount < 6) {
+    p = ++playerCount; seats[p] = 'human';
+    if (G && G.phase === 'setup') { G = newG(pendingSize); G.phase = 'setup'; setSeen(); }
+  }
+  return !!p && assignSeat(id, p, item.nickname);
+}
+function setMemberNickname(id, raw) {
+  const item = roomPool[id], checked = validateNickname(raw);
+  if (!item || !checked.ok) return checked;
+  item.nickname = uniqueNickname(checked.value, id);
+  if (item.seat) seatNicknames[item.seat] = item.nickname;
+  if (id === LOCAL_HOST_ID) myNickname = item.nickname;
+  updateUI(); renderRoomUI(); save(); sync();
+  return { ok: true, value: item.nickname };
 }
 function assignSeat(ownerId, p, nickname) {
   if (!roomPool[ownerId] || p < 1 || p > playerCount || seatOwners[p]) return false;
@@ -6918,6 +7016,8 @@ function assignSeat(ownerId, p, nickname) {
   if (seats[p] === 'ai' && (disconnectedNicknames[p] || '').toLowerCase() !== String(nickname || '').toLowerCase()) return false;
   seatOwners[p] = ownerId; seatNicknames[p] = nickname; seats[p] = 'human';
   roomPool[ownerId].seat = p; delete disconnectedNicknames[p];
+  seatCids[p] = peerCids[ownerId] || null;
+  if (ownerId === LOCAL_HOST_ID) myRole = p;
   if (G && p <= G.playerCount && G.aiSeats) { G.aiSeats[p] = false; G.aiSeat = G.aiSeats.findIndex((v, i) => i > 0 && v); }
   return true;
 }
@@ -6927,38 +7027,29 @@ function handleHostMessage(data, c) {
     const rawName = String(data.nickname || '').trim();
     const checked = rawName ? validateNickname(rawName) : { ok: true, value: '__AUTO_NICK__' };
     if (!checked.ok) { c.send({ t: 'notice', message: checked.message }); c.close(); return; }
-    const nickname = checked.value === '__AUTO_NICK__' ? `${Object.keys(roomPool).length + 1}p` : checked.value;
+    const cid = /^[0-9a-f]{32}$/.test(data.cid || '') ? data.cid : null;
+    const wanted = checked.value === '__AUTO_NICK__' ? '' : checked.value;
+    const seatList = Array.from({ length: Math.min(6, playerCount) }, (_, i) => i + 1);
+    const sameName = n => !!wanted && String(n || '').toLowerCase() === wanted.toLowerCase();
+    let seat = 0, keptName = '';
     Object.keys(roomPool).forEach(id => {
       if (id === LOCAL_HOST_ID || id === c.peer) return;
-      if (String(roomPool[id]?.nickname || '').toLowerCase() !== nickname.toLowerCase()) return;
+      if (cid && peerCids[id] ? peerCids[id] !== cid : !sameName(roomPool[id].nickname) || isConnAlive(id)) return;
       const oldSeat = seatOwners.indexOf(id);
-      if (oldSeat > 0) {
-        seatOwners[oldSeat] = null;
-        disconnectedNicknames[oldSeat] = nickname;
-        seatNicknames[oldSeat] = nickname;
-        seats[oldSeat] = 'ai';
-      }
+      keptName = roomPool[id].nickname;
+      if (oldSeat > 0) { seat = oldSeat; seatOwners[oldSeat] = null; disconnectedNicknames[oldSeat] = keptName; }
       const oldConn = conns.find(x => x.peer === id);
       if (oldConn) { conns = conns.filter(x => x !== oldConn); try { oldConn.close(); } catch (e) { } }
-      delete roomPool[id];
+      delete roomPool[id]; delete peerCids[id];
     });
+    if (!seat) seat = seatList.find(p => !seatOwners[p] && disconnectedNicknames[p] && cid && seatCids[p] === cid)
+      || seatList.find(p => !seatOwners[p] && sameName(disconnectedNicknames[p])) || 0;
+    if (seat) { keptName = disconnectedNicknames[seat]; delete disconnectedNicknames[seat]; }
+    if (cid) peerCids[c.peer] = cid;
+    const nickname = wanted && !sameName(keptName) ? uniqueNickname(wanted, c.peer) : (keptName || uniqueNickname('', c.peer));
     roomPool[c.peer] = { nickname, seat: null };
-    let reconnectSeat = Array.from({ length: Math.min(6, playerCount) }, (_, i) => i + 1)
-      .find(p => !seatOwners[p] && disconnectedNicknames[p] && disconnectedNicknames[p].toLowerCase() === nickname.toLowerCase());
-    if (!reconnectSeat) {
-      reconnectSeat = Array.from({ length: Math.min(6, playerCount) }, (_, i) => i + 1)
-        .find(p => seatOwners[p] && seatOwners[p] !== c.peer && seatNicknames[p] && seatNicknames[p].toLowerCase() === nickname.toLowerCase() && !isConnAlive(seatOwners[p]));
-      if (reconnectSeat) {
-        const oldOwner = seatOwners[reconnectSeat];
-        seatOwners[reconnectSeat] = null;
-        if (roomPool[oldOwner]) delete roomPool[oldOwner];
-      }
-    }
-    if (reconnectSeat) {
-      const hadSeatOwner = !!seatOwners[reconnectSeat];
-      assignSeat(c.peer, reconnectSeat, nickname);
-      if (!hadSeatOwner) delete disconnectedNicknames[reconnectSeat];
-    }
+    if (seat) { seats[seat] = 'human'; assignSeat(c.peer, seat, nickname); }
+    else autoSeat(c.peer);
     setNetStatus('');
     if (G) {
       G.aiSeats = Array.from({ length: (G.playerCount || playerCount) + 1 }, (_, p) => p > 0 && (seats[p] !== 'human' || !seatOwners[p]));
@@ -6967,6 +7058,14 @@ function handleHostMessage(data, c) {
     sendSnapshot();
     if (G && G.phase === 'playing' && aiSeatOf(G.turn) === false) { syncSettings(); updateUI(); after(); }
     else { syncSettings(); updateUI(); }
+    return;
+  }
+  if (data.t === 'rename') { if (roomPool[c.peer]) setMemberNickname(c.peer, data.nickname); return; }
+  if (data.t === 'leave') { c.__left = true; handleDisconnect(c); try { c.close(); } catch (e) { } return; }
+  if (data.t === 'undo') {
+    const role = seatOwners.indexOf(c.peer);
+    if (role > 0 && canUndo(role)) { if (aiBusy) { cancelAI(); $('aiOv').classList.add('hidden'); } undo(role); }
+    else sendSnapshot(c);
     return;
   }
   if (data.t === 'claim') {
@@ -6983,17 +7082,18 @@ function handleHostMessage(data, c) {
     sendSnapshot(); after();
     return;
   }
-  if (data.t === 'state' && data.G && Number.isInteger(seatOwners.indexOf(c.peer))) {
+  if (data.t === 'state' && data.G) {
+    const reject = () => sendSnapshot(c);
     const role = seatOwners.indexOf(c.peer);
-    if (role < 1 || role > (G.playerCount || 0)) return;
+    if (role < 1 || role > (G.playerCount || 0)) return reject();
     const candidate = data.G;
-    if (!validRemoteGame(candidate)) return;
+    if (!validRemoteGame(candidate)) return reject();
     const last = candidate.hist && candidate.hist[candidate.hist.length - 1];
     const deadReview = G.phase === 'dead' && ['dead', 'playing', 'ended'].includes(candidate.phase) && candidate.size === G.size && candidate.playerCount === G.playerCount;
-    if (G.turn !== role && !deadReview) return;
+    if (G.turn !== role && !deadReview) return reject();
     const validMove = G.turn === role && !!last && last.by === role && candidate.playerCount === G.playerCount && candidate.size === G.size;
     const validResign = G.turn === role && !!candidate.out?.[role] && !G.out?.[role];
-    if (!validMove && !validResign && !deadReview) return;
+    if (!validMove && !validResign && !deadReview) return reject();
     candidate.photoColors = G.photoColors; candidate.photoNames = G.photoNames;
     G = candidate; setSeen(); prev = -1;
     if (G.size !== SIDE * 2 - 1) { build(G.size); resizeCanvas(); }
@@ -7006,6 +7106,14 @@ function handleDisconnect(c) {
   if (!isHost || !c?.peer) return;
   const nickname = roomPool[c.peer]?.nickname || '';
   const role = seatOwners.indexOf(c.peer);
+  if (!roomPool[c.peer]) return;
+  if (c.__left || !G || G.phase === 'setup') {
+    if (role > 0) vacateSeat(role, c.peer, true);
+    delete roomPool[c.peer]; delete peerCids[c.peer];
+    setNetStatus(`${nickname} が部屋を出ました`);
+    syncSettings(); after();
+    return;
+  }
   if (role > 0) {
     seatOwners[role] = null;
     disconnectedNicknames[role] = nickname;
@@ -7013,7 +7121,7 @@ function handleDisconnect(c) {
     seats[role] = 'ai';
     if (G && role <= G.playerCount && G.aiSeats) { G.aiSeats[role] = true; G.aiSeat = G.aiSeats.findIndex((v, i) => i > 0 && v); }
   }
-  delete roomPool[c.peer];
+  delete roomPool[c.peer]; delete peerCids[c.peer];
   if (role > 0 && nickname) {
     const waitingId = Object.keys(roomPool).find(id => roomPool[id] && !roomPool[id].seat &&
       String(roomPool[id].nickname || '').toLowerCase() === nickname.toLowerCase());
@@ -7046,7 +7154,7 @@ function vacateSeat(p, ownerId, voluntary=true) {
   seatOwners[p] = null;
   if (ownerId === LOCAL_HOST_ID) myRole = null;
   seats[p] = voluntary ? 'human' : 'ai';
-  if (voluntary) { delete disconnectedNicknames[p]; seatNicknames[p] = ''; }
+  if (voluntary) { delete disconnectedNicknames[p]; seatNicknames[p] = ''; seatCids[p] = null; }
   else { if (nickname) disconnectedNicknames[p] = nickname; seatNicknames[p] = nickname; }
   if (G && p <= G.playerCount && G.aiSeats) {
     G.aiSeats[p] = true;
@@ -7062,89 +7170,8 @@ function leaveMySeat(p) {
     syncSettings(); updateUI(); after();
   } else if (hostConn && hostConn.open) {
     hostConn.send({ t: 'release', seat: p });
-    $('roomSt').textContent = '退席しています…';
   }
 }
-function renderRoomUI() {
-  const poolEl = $('roomPool'), seatEl = $('roomSeatBtns'), statusEl = $('roomSt');
-  if (!poolEl || !seatEl || !statusEl) return;
-  poolEl.innerHTML = ''; seatEl.innerHTML = '';
-  const hostMember = roomPool[LOCAL_HOST_ID];
-  if (roomCode) statusEl.textContent = `ルームID：${roomCode}｜ホスト：${hostMember?.nickname || (isHost ? myNickname : '接続中')}` + (netStatus ? `｜${netStatus}` : '');
-  else if (mode === 'online' && netStatus) statusEl.textContent = netStatus;
-  else if (mode === 'online' && (hostConn || peer)) statusEl.textContent = '接続中…';
-  else if (mode === 'online' && !peer) statusEl.textContent = 'ホストボードで部屋を作成するか、参加者ボードでIDを入力してください。';
-  const entries = Object.entries(roomPool);
-  if (!entries.length) {
-    const empty = document.createElement('div'); empty.className = 'text-neutral-500'; empty.textContent = 'まだ参加者はいません。'; poolEl.appendChild(empty);
-  }
-  for (const [id, member] of entries) {
-    const row = document.createElement('div'); row.className = 'flex items-center justify-between gap-2 rounded-lg bg-white border border-neutral-200 px-2.5 py-2';
-    const name = document.createElement('span'); name.className = 'font-semibold break-words';
-    name.textContent = `${member.nickname || '参加者'}${id === LOCAL_HOST_ID ? '（ホスト）' : ''}`;
-    const state = document.createElement('span'); state.className = 'text-neutral-500 shrink-0'; state.textContent = member.seat ? `${member.seat}Pとして参加中` : 'プール';
-    row.append(name, state); poolEl.appendChild(row);
-  }
-  const activeCount = isMatchRunning() ? Math.min(playerCount, G.playerCount || playerCount) : playerCount;
-  const ownId = isHost ? LOCAL_HOST_ID : peer?.id;
-  for (let p = 1; p <= activeCount; p++) {
-    const row = document.createElement('div'); row.className = 'flex items-center justify-between gap-2 rounded-lg bg-white border border-neutral-200 px-2.5 py-2';
-    const label = document.createElement('span'); label.className = 'font-semibold min-w-0';
-    const ownerId = seatOwners[p];
-    const seatName = seatNicknames[p] ? `${playerName(p)}・${seatNicknames[p]}` : playerName(p);
-    label.textContent = `${p}P ${seatName}：${ownerId ? '参加中' : (disconnectedNicknames[p] ? '切断・AI代行中' : SEAT_LABELS[seats[p]] || '人間')}`;
-    row.appendChild(label);
-    if (ownerId === ownId && myRole === p) {
-      const leave = document.createElement('button'); leave.type = 'button'; leave.className = 'opt shrink-0'; leave.textContent = '退席する';
-      leave.onclick = () => leaveMySeat(p); row.appendChild(leave);
-    } else if (!ownerId && (seats[p] !== 'ai' || disconnectedNicknames[p]) && (mode !== 'online' || !!peer || !!hostConn)) {
-      const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'opt shrink-0'; btn.textContent = 'この席で参加';
-      const alreadySeated = Number.isInteger(myRole) && myRole > 0;
-      btn.disabled = alreadySeated;
-      if (alreadySeated) btn.title = 'すでに席に参加しています。先に退席してください。';
-      else if (isHost) btn.onclick = () => claimLocalHostSeat(p);
-      else if (hostConn && hostConn.open) btn.onclick = () => hostConn.send({ t: 'claim', seat: p });
-      else btn.disabled = true;
-      row.appendChild(btn);
-    }
-    seatEl.appendChild(row);
-  }
-}
-$('btnCreate').onclick = () => {
-  snd.click();
-  const rawHostName = $('hostNickname').value.trim();
-  const checkedName = rawHostName ? validateNickname(rawHostName) : { ok: true, value: 'host' };
-  if (!checkedName.ok) { $('roomSt').textContent = checkedName.message; return; }
-  const checkedId = validateRoomId($('hostRoomId').value);
-  if (!checkedId.ok) { $('roomSt').textContent = checkedId.message; return; }
-  const code = checkedId.value;
-  if (isHost && roomCode && roomCode.toUpperCase() === code) {
-    $('roomSt').textContent = 'このIDは現在の部屋で使用中です。別のIDを指定してください。'; return;
-  }
-  closePeer();
-  mode = 'online'; selectedMode = 'online'; boardView = 'host'; isHost = true; roomCode = code; myNickname = checkedName.value;
-  if (!G) { build(pendingSize); G = newG(pendingSize); G.phase = 'setup'; setSeen(); }
-  if (G.phase !== 'setup') { playerCount = G.playerCount; pendingSize = G.size; }
-  roomPool[LOCAL_HOST_ID] = { nickname: myNickname, seat: null };
-  $('hostNickname').value = myNickname; $('hostRoomId').value = code; $('roomIn').value = code;
-  $('btnCreate').disabled = true;
-  syncSettings(); updateUI();
-  startHostPeer(code, myNickname, { resume: false });
-};
-$('btnJoin').onclick = () => {
-  snd.click();
-  const checkedId = validateRoomId($('roomIn').value);
-  const rawNick = $('nickIn').value.trim();
-  const checked = rawNick ? validateNickname(rawNick) : { ok: true, value: '' };
-  if (!checkedId.ok) { $('roomSt').textContent = checkedId.message; return; }
-  if (!checked.ok) { $('roomSt').textContent = checked.message; return; }
-  const code = checkedId.value;
-  closePeer();
-  mode = 'online'; selectedMode = 'online'; boardView = 'participant'; myNickname = checked.value; roomCode = code;
-  $('roomSt').textContent = '接続中…';
-  syncSettings(); updateUI();
-  startGuestPeer(code, myNickname);
-};
 window.addEventListener('pagehide', () => {
   save();
   saveOnlineSession();
@@ -7162,6 +7189,238 @@ window.addEventListener('online', () => {
 window.addEventListener('offline', () => {
   if (mode === 'online') setNetStatus('オフラインです。ネットワーク復帰を待っています…');
 });
+
+// --- ./js/ui/friends.js ---
+const PUBLIC_URL = 'https://sas-news.github.io/hexago/';
+const NICK_KEY = 'hexago-nick';
+const BASE_TITLE = document.title;
+function savedNickname() { try { return localStorage.getItem(NICK_KEY) || ''; } catch (e) { return ''; } }
+function rememberNickname(name) { try { name ? localStorage.setItem(NICK_KEY, name) : localStorage.removeItem(NICK_KEY); } catch (e) { } }
+function inviteUrl(code) {
+  const own = /^https?:$/.test(location.protocol) && !/googleusercontent\.com$/.test(location.hostname) && window.top === window;
+  return (own ? location.origin + location.pathname : PUBLIC_URL) + '#r=' + encodeURIComponent(code);
+}
+function inviteCodeFromLocation() {
+  const m = /[#&]r=([A-Za-z0-9_-]{1,32})(?:&|$)/.exec(location.hash || '');
+  return m ? m[1].toUpperCase() : null;
+}
+function clearInviteHash() { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { } }
+function openFriends() {
+  if (!$('nickIn').value) $('nickIn').value = myNickname || savedNickname();
+  $('friendMsg').textContent = '';
+  renderRoomUI();
+  $('friendModal').classList.remove('hidden');
+  if (typeof autoPass === 'function' && autoPass()) autoPass().update();
+}
+function createRoom(code, keepBoard) {
+  if (typeof Peer === 'undefined') { $('friendMsg').textContent = '通信用の部品を読み込めませんでした。ページを再読み込みしてください。'; return; }
+  const name = savedNickname() || 'ホスト';
+  closePeer();
+  if (window.HexagoReplayUI && window.HexagoReplayUI.reset) window.HexagoReplayUI.reset();
+  mode = 'online'; selectedMode = 'online'; boardView = 'host'; isHost = true;
+  autoRoomCode = !code; myNickname = name;
+  const wasHuman = [1, 2, 3, 4, 5, 6].find(p => p <= (G ? G.playerCount : playerCount) && seats[p] === 'human') || 1;
+  seats = [0, 'human', 'human', 'human', 'human', 'human', 'human'];
+  if (keepBoard && G) { playerCount = G.playerCount; pendingSize = G.size; }
+  else { build(pendingSize); G = newG(pendingSize); G.phase = 'setup'; setSeen(); prev = -1; resizeCanvas(); }
+  roomPool[LOCAL_HOST_ID] = { nickname: name, seat: null };
+  startHostPeer(code || makeRoomCode(), name);
+  assignSeat(LOCAL_HOST_ID, keepBoard ? wasHuman : 1, name);
+  syncSettings(); updateUI();
+}
+function joinRoom(code, nickname) {
+  if (typeof Peer === 'undefined') { $('friendMsg').textContent = '通信用の部品を読み込めませんでした。ページを再読み込みしてください。'; openFriends(); return; }
+  closePeer();
+  if (window.HexagoReplayUI && window.HexagoReplayUI.reset) window.HexagoReplayUI.reset();
+  mode = 'online'; selectedMode = 'online'; boardView = 'participant'; myNickname = nickname || '';
+  startGuestPeer(code, nickname);
+  syncSettings(); updateUI();
+}
+function leaveRoom(message) {
+  const lines = (isHost ? conns : [hostConn]).filter(c => c && c.open), bye = { t: isHost ? 'closed' : 'leave' };
+  const oldPeer = peer;
+  lines.forEach(c => { try { c.send(bye); } catch (e) { } });
+  if (oldPeer && lines.length) {
+    oldPeer.__ignoreNet = true; lines.forEach(c => { c.__ignoreNet = true; });
+    conns = []; hostConn = null; peer = null;
+    setTimeout(() => { try { oldPeer.destroy(); } catch (e) { } }, 500);
+  }
+  closePeer();
+  mode = 'local'; selectedMode = 'local'; boardView = 'host';
+  startQuickGame();
+  if (message) { openFriends(); $('friendMsg').textContent = message; }
+}
+function startQuickGame() {
+  playerCount = 3; pendingSize = 9;
+  seats = [0, 'human', 'ai', 'ai', 'ai', 'ai', 'ai'];
+  reset(); syncSettings(); resizeCanvas();
+}
+function memberName(id) { return (roomPool[id] && roomPool[id].nickname) || (id === LOCAL_HOST_ID ? 'ホスト' : '参加者'); }
+function canChangeRoom() { return mode === 'online' && isHost && !isMatchRunning(); }
+function renderRoomUI() {
+  const seatEl = $('roomSeatBtns');
+  if (!seatEl) return;
+  const inRoom = mode === 'online' && !!roomCode, ready = inRoom && (isHost ? roomOpened : joinedOnce);
+  $('friendEntry').classList.toggle('hidden', inRoom);
+  $('friendRoom').classList.toggle('hidden', !inRoom);
+  $('btnFriends').textContent = inRoom ? '部屋を見る' : '友達と対戦';
+  $('keepBoardRow').classList.toggle('hidden', inRoom || !G || !G.hist.length || G.over || G.phase !== 'playing');
+  updateNetBar();
+  if (!inRoom) return;
+  const running = isMatchRunning();
+  $('friendTitle').textContent = running ? '対局中の部屋' : '待合室';
+  $('roomSt').textContent = netStatus;
+  $('roomSt').classList.toggle('hidden', !netStatus);
+  $('roomReady').classList.toggle('hidden', !ready);
+  $('roomCodeText').textContent = roomCode;
+  $('inviteUrl').value = inviteUrl(roomCode);
+  $('btnInviteShare').classList.toggle('hidden', !navigator.share);
+  if (document.activeElement !== $('roomNick')) $('roomNick').value = myNickname;
+  const seated = [1, 2, 3, 4, 5, 6].filter(p => seatOwners[p]).pop() || 0;
+  $('roomCountBox').classList.toggle('hidden', !canChangeRoom());
+  $('roomSizeBox').classList.toggle('hidden', !canChangeRoom());
+  $('roomRule').classList.toggle('hidden', canChangeRoom());
+  $('roomRule').textContent = `${running ? G.size : pendingSize}路盤・${running ? G.playerCount : playerCount}人`;
+  document.querySelectorAll('#roomCountBtns .opt').forEach(b => {
+    b.classList.toggle('on', +b.dataset.count === playerCount);
+    b.disabled = +b.dataset.count < seated;
+  });
+  document.querySelectorAll('#roomSizeBtns .opt').forEach(b => {
+    b.classList.toggle('on', +b.dataset.v === pendingSize);
+  });
+  seatEl.replaceChildren();
+  const count = running ? G.playerCount : playerCount;
+  const mySeat = Number.isInteger(myRole) && myRole > 0;
+  for (let p = 1; p <= count; p++) {
+    const owner = seatOwners[p], away = !owner && disconnectedNicknames[p];
+    const row = document.createElement('div'); row.className = 'room-row';
+    const dot = document.createElement('span'); dot.className = 'dot shrink-0';
+    dot.style.background = playerFill(p); dot.style.borderColor = playerStroke(p);
+    const name = document.createElement('span'); name.className = 'flex-1 min-w-0 truncate';
+    if (owner) {
+      name.textContent = memberName(owner) + (p === myRole ? '（あなた）' : owner === LOCAL_HOST_ID ? '（ホスト）' : '');
+      name.classList.add('font-bold');
+    } else {
+      name.textContent = away ? `${away}（切断中・AIが代打ち）` : seats[p] === 'ai' ? 'AI' : running ? '空席（AIが代打ち）' : '空席（このまま始めるとAI）';
+      name.classList.add('text-neutral-500');
+    }
+    row.append(dot, name);
+    const add = (text, fn) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'opt opt-sm shrink-0'; b.textContent = text; b.onclick = fn; row.appendChild(b); };
+    if (p === myRole) add('観戦にまわる', () => leaveMySeat(p));
+    else if (away && isHost) add('席を空ける', () => { delete disconnectedNicknames[p]; seatNicknames[p] = ''; seatCids[p] = null; seats[p] = 'human'; syncSettings(); updateUI(); sync(); });
+    else if (!owner && !away && !mySeat && seats[p] !== 'ai') add('ここに座る', () => {
+      if (isHost) claimLocalHostSeat(p);
+      else if (hostConn && hostConn.open) hostConn.send({ t: 'claim', seat: p });
+    });
+    seatEl.appendChild(row);
+  }
+  const watchers = Object.keys(roomPool).filter(id => !roomPool[id].seat).map(memberName);
+  $('roomPool').textContent = watchers.length ? '観戦: ' + watchers.join('、') : '';
+  $('btnRoomStart').classList.toggle('hidden', !isHost || running);
+  $('btnRoomStart').textContent = G && G.over ? '次の対局を始める' : '対局を始める';
+  $('roomWait').classList.toggle('hidden', isHost || running);
+}
+let myTurnShown = false;
+function updateNetBar() {
+  const bar = $('netBar');
+  if (!bar || !G) return;
+  const online = mode === 'online' && !!roomCode;
+  const myTurn = online && !G.over && G.phase === 'playing' && mine();
+  let text = '';
+  if (online) {
+    if (netStatus) text = netStatus;
+    else if (G.phase === 'setup') text = isHost ? '友達を待っています。そろったら左上の「部屋を見る」から開始できます。' : 'ホストが始めるのを待っています。';
+    else if (G.over) text = isHost ? '対局終了。「もう一度遊ぶ」で次の対局を始められます。' : '対局終了。次の対局はホストが始めます。';
+    else if (G.phase === 'dead') text = '死に石を確認しています。';
+    else if (myTurn) text = 'あなたの番です';
+    else text = `${playerDisplayName(G.turn)} の番です${aiSeatOf(G.turn) ? '（AI）' : ''}`;
+  }
+  bar.textContent = text;
+  bar.classList.toggle('hidden', !text);
+  bar.classList.toggle('is-mine', myTurn && !netStatus);
+  document.title = myTurn && document.hidden ? '● あなたの番 - HEXAGO' : BASE_TITLE;
+  if (myTurn && !myTurnShown && snd.ctx) snd.tone([660, 880], .1, 'sine', .15, .09);
+  myTurnShown = myTurn;
+  const again = $('btnAgain'), waitHost = online && !isHost;
+  again.disabled = waitHost; again.classList.toggle('opacity-50', waitHost);
+  again.textContent = waitHost ? '次の対局はホストが始めます' : 'もう一度遊ぶ';
+  const hint = $('firstHint');
+  if (hint) hint.classList.toggle('hidden', online || hintSeen || G.over || G.hist.length > 0);
+}
+let hintSeen = false;
+try { hintSeen = localStorage.getItem('hexago-hint-seen') === '1'; } catch (e) { }
+function dismissHint() { hintSeen = true; try { localStorage.setItem('hexago-hint-seen', '1'); } catch (e) { } updateNetBar(); }
+function readNickname(field) {
+  const raw = field.value.trim(), checked = raw ? validateNickname(raw) : { ok: true, value: '' };
+  if (!checked.ok) { $('friendMsg').textContent = checked.message; return null; }
+  rememberNickname(checked.value);
+  $('friendMsg').textContent = '';
+  return checked.value;
+}
+$('btnFriends').onclick = () => { snd.click(); openFriends(); };
+$('btnCloseFriends').onclick = () => closeModal($('friendModal'));
+$('btnHintClose').onclick = dismissHint;
+$('btnHintRules').onclick = () => $('btnOpenRules').click();
+$('btnCreate').onclick = () => {
+  snd.click();
+  if (readNickname($('nickIn')) === null) return;
+  let code = null;
+  if ($('hostRoomId').value.trim()) {
+    const checked = validateRoomId($('hostRoomId').value);
+    if (!checked.ok) { $('friendMsg').textContent = checked.message; return; }
+    code = checked.value;
+  }
+  createRoom(code, !$('keepBoardRow').classList.contains('hidden') && $('keepBoard').checked);
+};
+$('btnJoin').onclick = () => {
+  snd.click();
+  const raw = $('roomIn').value.trim(), link = /[#&]r=([A-Za-z0-9_-]+)/.exec(raw);
+  const checked = validateRoomId(link ? link[1] : raw);
+  if (!checked.ok) { $('friendMsg').textContent = checked.message; return; }
+  const name = readNickname($('nickIn'));
+  if (name !== null) joinRoom(checked.value, name);
+};
+$('btnRoomNick').onclick = () => {
+  const name = readNickname($('roomNick'));
+  if (!name) return;
+  $('roomNick').blur();
+  if (isHost) setMemberNickname(LOCAL_HOST_ID, name);
+  else if (hostConn && hostConn.open) { myNickname = name; hostConn.send({ t: 'rename', nickname: name }); }
+};
+$('btnInviteCopy').onclick = async () => {
+  const field = $('inviteUrl'), b = $('btnInviteCopy');
+  let ok = false;
+  try { await navigator.clipboard.writeText(field.value); ok = true; }
+  catch (e) { field.focus(); field.select(); try { ok = document.execCommand('copy'); } catch (e2) { } }
+  b.textContent = ok ? 'コピーしました' : '長押しでコピー';
+  setTimeout(() => { b.textContent = 'リンクをコピー'; }, 2000);
+};
+$('btnInviteShare').onclick = async () => {
+  try { await navigator.share({ title: 'HEXAGO', text: '六角形の盤で打つ囲碁、一緒にやろう', url: $('inviteUrl').value }); } catch (e) { }
+};
+document.querySelectorAll('#roomCountBtns .opt').forEach(b => b.onclick = () => {
+  if (!canChangeRoom()) return;
+  snd.click(); playerCount = +b.dataset.count; roomConfigChanged();
+});
+document.querySelectorAll('#roomSizeBtns .opt').forEach(b => b.onclick = () => {
+  if (!canChangeRoom()) return;
+  snd.click(); pendingSize = +b.dataset.v; roomConfigChanged();
+});
+$('btnRoomStart').onclick = () => { snd.click(); if (reset()) closeModal($('friendModal')); };
+$('btnLeaveRoom').onclick = () => {
+  snd.click();
+  if ((isHost ? conns.length : isMatchRunning() && myRole) &&
+    !confirm(isHost ? '部屋を閉じますか？ 参加者全員の対局が終わります。' : '部屋を出ますか？ あなたの席はAIが引き継ぎます。')) return;
+  leaveRoom();
+};
+document.addEventListener('visibilitychange', updateNetBar);
+function openInvite(code) {
+  clearInviteHash();
+  if (mode === 'online' && roomCode === code) { openFriends(); return; }
+  joinRoom(code, savedNickname());
+  openFriends();
+}
+window.addEventListener('hashchange', () => { const code = inviteCodeFromLocation(); if (code) openInvite(code); });
 
 // --- ./js/ui/replay.js ---
 (function () {
@@ -7537,7 +7796,7 @@ window.addEventListener('offline', () => {
   }
   function modeIsOnline() { return typeof mode !== 'undefined' && mode === 'online'; }
   function closeAllModals() {
-    ['recordModal', 'setModal', 'undoModal', 'rulesModal', 'resModal', 'photoModal', 'shareModal'].forEach(id => {
+    ['recordModal', 'friendModal', 'setModal', 'undoModal', 'rulesModal', 'resModal', 'photoModal', 'shareModal'].forEach(id => {
       const el = $(id); if (el) el.classList.add('hidden');
     });
   }
@@ -11175,7 +11434,7 @@ window.__hexagoDebug = {
     setBoardSize: (n) => {
       if (![9, 13, 19, 25].includes(Number(n))) return false;
       pendingSize = Number(n);
-      if (!G.over && G.phase !== 'setup') { return true; } // 対局中は次局から(即時リセットしない)
+      if (!G.over && G.phase !== 'setup' && G.hist.length) { return true; } // 対局中は次局から(即時リセットしない)
       return reset();
     },
     setPlayerCount: (n) => {
@@ -11490,14 +11749,16 @@ window.onload = () => {
   const pendingOnline = restored ? readOnlineSession() : null;
   applyTheme(theme); syncSettings();
   const resumedOnline = !!(pendingOnline && resumeOnlineSession(pendingOnline));
-  if (!restored) $('setModal').classList.remove('hidden');
   if (G.over && G.result) $('bnResult').classList.remove('hidden');
   resizeCanvas(); updateUI();
   if (window.HexagoReplayUI && window.HexagoReplayUI.reset) window.HexagoReplayUI.reset();
   if (G.over && G.result && window.HexagoReplayUI && window.HexagoReplayUI.open) {
     setTimeout(() => { if (G.over) window.HexagoReplayUI.open({ keepResultModal: true }); }, 0);
   }
-  if (!resumedOnline) maybeAI();
+  const invited = inviteCodeFromLocation();
+  if (invited) openInvite(invited);
+  else if (!resumedOnline && G.phase === 'setup') startQuickGame();
+  else if (!resumedOnline) maybeAI();
 };
 </script>
 </body>

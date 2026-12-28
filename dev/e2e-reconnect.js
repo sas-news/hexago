@@ -86,46 +86,29 @@ const dbgState = p => p.evaluate(() => window.__hexagoDebug.state());
 
   // ---- setup room, seats, game, one move ----
   await host.evaluate(r => {
-    document.querySelector('#modeBtns [data-v="online"]').click();
-    document.getElementById('hostNickname').value = 'host';
+    document.getElementById('nickIn').value = 'host';
     document.getElementById('hostRoomId').value = r;
     document.getElementById('btnCreate').click();
   }, room);
   const hostCreated = await waitFor(() => host.evaluate(() => {
     const n = window.__hexagoDebug.net();
-    return n.isHost && n.peerOpen && document.getElementById('roomSt').textContent.includes('ルームID');
+    return n.isHost && n.peerOpen && document.getElementById('roomCodeText').textContent === n.roomCode;
   }), 25000);
   check('host creates room', hostCreated, 'room=' + room);
   if (!hostCreated) { console.log('SKIP: PeerJS cloud unavailable'); await browser.close(); server.close(); process.exit(0); }
 
   await guest.evaluate(r => {
-    document.querySelector('#modeBtns [data-v="online"]').click();
-    document.querySelector('#boardViewToggle [data-board-view="participant"]').click();
     document.getElementById('roomIn').value = r;
     document.getElementById('nickIn').value = 'guest';
     document.getElementById('btnJoin').click();
   }, room);
   const hostSawGuest = await waitFor(() => host.evaluate(() =>
-    [...document.querySelectorAll('#roomPool span')].some(el => el.textContent.includes('guest'))), 25000);
-  check('guest joins', hostSawGuest);
-
-  const claims = await host.evaluate(() => {
-    const rows = [...document.querySelectorAll('#roomSeatBtns > div')];
-    const btn = [...rows[0].querySelectorAll('button')].find(b => b.textContent.includes('この席で参加'));
-    if (btn) { btn.click(); return true; } return false;
-  });
-  await sleep(700);
-  const guestClaim = await guest.evaluate(() => {
-    const rows = [...document.querySelectorAll('#roomSeatBtns > div')];
-    const btn = [...(rows[1] || rows[0]).querySelectorAll('button')].find(b => b.textContent.includes('この席で参加'));
-    if (btn) { btn.click(); return true; } return false;
-  });
-  await sleep(1000);
-  check('both seats claimed', claims && guestClaim);
+    document.getElementById('roomSeatBtns').children[1]?.textContent.includes('guest')), 25000);
+  check('guest joins and is seated automatically', hostSawGuest);
 
   await host.evaluate(() => {
-    document.querySelector('#playerCountBtns [data-count="2"]')?.click();
-    document.getElementById('btnNew').click();
+    document.querySelector('#roomCountBtns [data-count="2"]').click();
+    document.getElementById('btnRoomStart').click();
   });
   await sleep(1200);
   const hostMove = await host.evaluate(() => {

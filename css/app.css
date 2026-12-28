@@ -179,3 +179,11 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
 #dmg .dmg-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
 /* 数字は桁数が変わっても幅が動かないよう等幅にする */
 #dmg .dmg-item strong{font-variant-numeric:tabular-nums}
+
+/* ===== 友達と対戦 ===== */
+.btn-friends{background:var(--accent);color:var(--accent-tx)}
+.opt:disabled{opacity:.4}
+.opt.on:disabled{opacity:.75}
+.opt-sm{padding:5px 10px;font-size:12px}
+.room-row{display:flex;align-items:center;gap:.5rem;padding:.45rem .65rem;border:1px solid #e5e5e5;border-radius:8px;min-height:44px}
+#netBar.is-mine{background:var(--accent);color:var(--accent-tx);border-color:transparent}
