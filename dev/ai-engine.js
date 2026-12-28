@@ -1,6 +1,6 @@
 /*!
  * HEXAGO AI engine — self-contained MCTS/UCT player for hexagonal Go.
- * Version: 2.1.0
+ * Version: 3.0.0
  *
  * Runs in Node (module.exports) and inside a Web Worker (`self.HexagoAI`).
  * No dependencies, no DOM, no network, no eval.  ES2017-compatible.
@@ -22,7 +22,7 @@
 (function (globalScope) {
   'use strict';
 
-  var VERSION = 'hexago-mcts/2.1.0';
+  var VERSION = 'hexago-mcts/3.0.0';
 
   /* ------------------------------------------------------------------ *
    *  Utilities

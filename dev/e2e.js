@@ -160,7 +160,7 @@ function check(name, ok, detail) {
   const pool = await page.evaluate(() => window.__hexagoDebug.engine());
   check('parallel worker pool >= 2 on this 8-core host', pool.workers >= 2, 'workers=' + pool.workers + '/' + pool.wantWorkers);
 
-  // max level: 4 workers x 5s, merged root statistics
+  // 5秒の並列探索。ネット探索は1回が重く、結論が出れば早く切り上げるので訪問数の下限は低め
   const maxLevel = await page.evaluate(async () => {
     const d = window.__hexagoDebug;
     d.setAllHuman();
@@ -168,7 +168,7 @@ function check(name, ok, detail) {
     const res = await d.think(5000);
     return { visits: res.visits, ms: Math.round(res.elapsedMs), move: res.move, legal: res.move === -1 ? true : !!d.sim(res.move), workers: d.engine().workers };
   });
-  check('5s search across the worker pool', maxLevel.visits >= 50000 && maxLevel.legal, JSON.stringify(maxLevel));
+  check('5s search across the worker pool', maxLevel.visits >= 3000 && maxLevel.legal, JSON.stringify(maxLevel));
 
   /* 4. sizes 13/19/25 */
   for (const size of [13, 19, 25]) {
