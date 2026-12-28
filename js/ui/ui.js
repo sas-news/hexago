@@ -19,10 +19,10 @@ function dotHtml(p) { return `<span class="dot" style="background:${playerFill(p
 function playerDisplayName(p) { const nick = mode === 'online' ? (seatNicknames[p] || '') : ''; return nick ? `${nick}（${playerName(p)}）` : playerName(p); }
 function updateUI() {
   const t = G.turn;
-  $('turnInd').innerHTML = `${dotHtml(t)}${playerDisplayName(t)} (${t}P)${aiSeatOf(t) ? ' AI' : ''}${mode === 'online' && t === myRole ? ' ★あなた' : ''}`;
+  $('turnInd').innerHTML = `${dotHtml(t)}${escHtml(playerDisplayName(t))} (${escHtml(t)}P)${aiSeatOf(t) ? ' AI' : ''}${mode === 'online' && t === myRole ? ' ★あなた' : ''}`;
   const countForGrid = G.playerCount || 3;
   const dmgEl = $('dmg');
-  dmgEl.innerHTML = Array.from({length:countForGrid},(_,i)=>i+1).map(p => `<span class="dmg-item min-w-0 flex items-center text-[11px] sm:text-xs">${dotHtml(p)}<span class="dmg-name">${playerDisplayName(p)}</span>&nbsp;<strong>${G.board.filter(v => v === p).length}</strong>${G.out[p] ? '(投)' : ''}</span>`).join('');
+  dmgEl.innerHTML = Array.from({length:countForGrid},(_,i)=>i+1).map(p => `<span class="dmg-item min-w-0 flex items-center text-[11px] sm:text-xs">${dotHtml(p)}<span class="dmg-name">${escHtml(playerDisplayName(p))}</span>&nbsp;<strong>${G.board.filter(v => v === p).length}</strong>${G.out[p] ? '(投)' : ''}</span>`).join('');
   // 石数は人数ぶん並べる。列数は「名前と画面幅」だけで決める。
   // 数字の桁数で列数が変わると、1桁→2桁になった瞬間に改行位置が動いてしまうため、
   // 幅を測るときは数字を最大桁(3桁)に置き換えて測る。
@@ -91,7 +91,7 @@ function renderModeBadge() {
     const fill = playerFill(p), edge = playerStroke(p);
     parts.push(`<button type="button" class="seat-pill${isAi ? ' is-ai' : ''}${turn}" data-seat="${p}"`
       + ` aria-pressed="${isAi}"${enabled ? '' : ' disabled'}`
-      + ` title="${p}P(${playerName(p)}) を ${isAi ? '人間' : 'AI'} に切り替え">`
+      + ` title="${p}P(${escHtml(playerName(p))}) を ${isAi ? '人間' : 'AI'} に切り替え">`
       + `<span class="seat-dot" style="background:${fill};border-color:${edge}"></span>${isAi ? 'AI' : '人'}</button>`);
   }
   el.classList.add('mode-seats');

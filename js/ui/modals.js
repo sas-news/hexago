@@ -22,13 +22,34 @@ window.addEventListener('keydown', e => {
   if (open.length) { e.preventDefault(); closeModal(open[open.length - 1]); }
 });
 
+// 終局結果の内訳(HTML文字列)は、オンラインでは対戦相手から届くことがある。
+// そのまま innerHTML に入れず、finishScore() が使う要素・クラス・色だけを写し取る。
+const RESULT_TAGS = ['DIV', 'SPAN', 'STRONG'];
+const RESULT_CLASSES = ['flex', 'justify-between', 'items-center', 'gap-3', 'whitespace-nowrap', 'dot', 'text-right'];
+function resultDetailNodes(html) {
+  const out = document.createDocumentFragment();
+  const copy = (from, to) => from.childNodes.forEach(n => {
+    if (n.nodeType === Node.TEXT_NODE) { to.appendChild(document.createTextNode(n.data)); return; }
+    if (!RESULT_TAGS.includes(n.nodeName)) return;
+    const el = document.createElement(n.nodeName);
+    RESULT_CLASSES.forEach(c => { if (n.classList.contains(c)) el.classList.add(c); });
+    if (n.classList.contains('dot')) {
+      el.style.background = safeColor(n.style.backgroundColor);
+      el.style.borderColor = safeColor(n.style.borderTopColor);
+    }
+    copy(n, el); to.appendChild(el);
+  });
+  copy(new DOMParser().parseFromString(String(html == null ? '' : html), 'text/html').body, out);
+  return out;
+}
+
 // 結果モーダルの中身を更新して表示する。
 // 終局時はこれが開いたまま、背後でリプレイ画面へ切り替わる。
 // リプレイ画面の「結果」ボタンからも開き直せる。
 function showResult() {
   if (!G || !G.result) return;
   $('resTitle').textContent = G.result.title;
-  $('resDet').innerHTML = G.result.details;
+  $('resDet').replaceChildren(resultDetailNodes(G.result.details));
   $('resModal').classList.remove('hidden');
 }
 

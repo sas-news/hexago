@@ -3861,9 +3861,11 @@ weights: "////AAD/AP8AAP//AAH//wD/Af8BAAABAAD+/////wACAP7b/gL9AAH/AQAH/QMA/QD0AQ
 // --- ./js/core/theme.js ---
 const NAMES = ['', '黒', '白', '赤', '青', '黄', '紫'];
 const PLAYER_COLORS = [{fill:'#171717',stroke:'#333333'},{fill:'#ffffff',stroke:'#333333'},{fill:'#e4471f',stroke:'#333333'},{fill:'#0B4C9A',stroke:'#333333'},{fill:'#d68910',stroke:'#333333'},{fill:'#BE63F0',stroke:'#333333'}];
-function playerFill(p){ const o = (typeof G !== 'undefined' && G && G.photoColors && G.photoColors[p]); return (o && o.fill) || (theme.fill[p] || PLAYER_COLORS[p-1]?.fill || '#888888'); }
-function playerStroke(p){ const o = (typeof G !== 'undefined' && G && G.photoColors && G.photoColors[p]); return (o && o.stroke) || (theme.stroke[p] || PLAYER_COLORS[p-1]?.stroke || '#333333'); }
-function playerName(p){ const pn = (typeof G !== 'undefined' && G && G.photoNames && G.photoNames[p]); return pn || (theme.names && theme.names[p]) || NAMES[p] || `プレイヤー${p}`; }
+function escHtml(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch])); }
+function safeColor(c){ return typeof c === 'string' && /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\))$/i.test(c) ? c : ''; }
+function playerFill(p){ const o = (typeof G !== 'undefined' && G && G.photoColors && G.photoColors[p]); return safeColor(o && o.fill) || (theme.fill[p] || PLAYER_COLORS[p-1]?.fill || '#888888'); }
+function playerStroke(p){ const o = (typeof G !== 'undefined' && G && G.photoColors && G.photoColors[p]); return safeColor(o && o.stroke) || (theme.stroke[p] || PLAYER_COLORS[p-1]?.stroke || '#333333'); }
+function playerName(p){ const pn = (typeof G !== 'undefined' && G && G.photoNames && G.photoNames[p]); return (typeof pn === 'string' && pn) || (theme.names && theme.names[p]) || NAMES[p] || `プレイヤー${p}`; }
 const mk = (id, name, bg, tx, board, line, card, bd, fills, edge, names) => ({
   id, name, bg, tx, board, line, card, bd,
   fill: [0, ...fills], stroke: [0, ...Array.from({length:6}, () => edge)],
@@ -4133,7 +4135,7 @@ function finishScore() {
   const rank = Array.from({length:G.playerCount||3},(_,i)=>i+1).filter(p => !G.out[p]).sort((a, b) => sc[b] - sc[a]);
   const top = rank.filter(p => sc[p] === sc[rank[0]]);
   const title = top.length > 1 ? `引き分け (${top.map(p => playerName(p)).join('・')} ${sc[rank[0]]}点)` : `${playerName(rank[0])}の勝ち (${sc[rank[0]]}点)`;
-  const row = p => `<div class="flex justify-between items-center gap-3"><span class="whitespace-nowrap"><span class="dot" style="background:${playerFill(p)};border-color:${playerStroke(p)}"></span>${playerName(p)}${G.out[p] ? ' (投了)' : ''}</span><span class="text-right">地 ${t[p]} ＋ 石 ${stones[p]} ＝ <strong>${sc[p]}点</strong></span></div>`;
+  const row = p => `<div class="flex justify-between items-center gap-3"><span class="whitespace-nowrap"><span class="dot" style="background:${playerFill(p)};border-color:${playerStroke(p)}"></span>${escHtml(playerName(p))}${G.out[p] ? ' (投了)' : ''}</span><span class="text-right">地 ${t[p]} ＋ 石 ${stones[p]} ＝ <strong>${sc[p]}点</strong></span></div>`;
   const order = Array.from({length:G.playerCount||3},(_,i)=>i+1).sort((a, b) => {
     const oa = G.out[a] ? 1 : 0, ob = G.out[b] ? 1 : 0;
     if (oa !== ob) return oa - ob;
@@ -4152,7 +4154,7 @@ function resign() {
   G.out[p] = true; snd.click();
   if (activeCount() <= 1) {
     const w = Array.from({length:G.playerCount||3},(_,i)=>i+1).find(x => !G.out[x]); G.over = true;
-    G.result = { title: `${playerName(w)}の勝ち`, details: `${playerName(p)} が投了し、残りは ${playerName(w)} のみとなりました。` };
+    G.result = { title: `${playerName(w)}の勝ち`, details: `${escHtml(playerName(p))} が投了し、残りは ${escHtml(playerName(w))} のみとなりました。` };
     snd.win(); showResult(); if (typeof autoOpenReplayOnEnd === 'function') autoOpenReplayOnEnd();
   } else { G.passes = 0; nextTurn(); }
   if (typeof recordGameEvent === 'function') recordGameEvent({ type: 'resign', player: p });
@@ -5818,10 +5820,10 @@ function dotHtml(p) { return `<span class="dot" style="background:${playerFill(p
 function playerDisplayName(p) { const nick = mode === 'online' ? (seatNicknames[p] || '') : ''; return nick ? `${nick}（${playerName(p)}）` : playerName(p); }
 function updateUI() {
   const t = G.turn;
-  $('turnInd').innerHTML = `${dotHtml(t)}${playerDisplayName(t)} (${t}P)${aiSeatOf(t) ? ' AI' : ''}${mode === 'online' && t === myRole ? ' ★あなた' : ''}`;
+  $('turnInd').innerHTML = `${dotHtml(t)}${escHtml(playerDisplayName(t))} (${escHtml(t)}P)${aiSeatOf(t) ? ' AI' : ''}${mode === 'online' && t === myRole ? ' ★あなた' : ''}`;
   const countForGrid = G.playerCount || 3;
   const dmgEl = $('dmg');
-  dmgEl.innerHTML = Array.from({length:countForGrid},(_,i)=>i+1).map(p => `<span class="dmg-item min-w-0 flex items-center text-[11px] sm:text-xs">${dotHtml(p)}<span class="dmg-name">${playerDisplayName(p)}</span>&nbsp;<strong>${G.board.filter(v => v === p).length}</strong>${G.out[p] ? '(投)' : ''}</span>`).join('');
+  dmgEl.innerHTML = Array.from({length:countForGrid},(_,i)=>i+1).map(p => `<span class="dmg-item min-w-0 flex items-center text-[11px] sm:text-xs">${dotHtml(p)}<span class="dmg-name">${escHtml(playerDisplayName(p))}</span>&nbsp;<strong>${G.board.filter(v => v === p).length}</strong>${G.out[p] ? '(投)' : ''}</span>`).join('');
   dmgEl.style.gridTemplateColumns = '';
   const prevWidth = dmgEl.style.width;
   dmgEl.style.width = 'max-content';
@@ -5879,7 +5881,7 @@ function renderModeBadge() {
     const fill = playerFill(p), edge = playerStroke(p);
     parts.push(`<button type="button" class="seat-pill${isAi ? ' is-ai' : ''}${turn}" data-seat="${p}"`
       + ` aria-pressed="${isAi}"${enabled ? '' : ' disabled'}`
-      + ` title="${p}P(${playerName(p)}) を ${isAi ? '人間' : 'AI'} に切り替え">`
+      + ` title="${p}P(${escHtml(playerName(p))}) を ${isAi ? '人間' : 'AI'} に切り替え">`
       + `<span class="seat-dot" style="background:${fill};border-color:${edge}"></span>${isAi ? 'AI' : '人'}</button>`);
   }
   el.classList.add('mode-seats');
@@ -6215,10 +6217,28 @@ window.addEventListener('keydown', e => {
   const open = visibleModals();
   if (open.length) { e.preventDefault(); closeModal(open[open.length - 1]); }
 });
+const RESULT_TAGS = ['DIV', 'SPAN', 'STRONG'];
+const RESULT_CLASSES = ['flex', 'justify-between', 'items-center', 'gap-3', 'whitespace-nowrap', 'dot', 'text-right'];
+function resultDetailNodes(html) {
+  const out = document.createDocumentFragment();
+  const copy = (from, to) => from.childNodes.forEach(n => {
+    if (n.nodeType === Node.TEXT_NODE) { to.appendChild(document.createTextNode(n.data)); return; }
+    if (!RESULT_TAGS.includes(n.nodeName)) return;
+    const el = document.createElement(n.nodeName);
+    RESULT_CLASSES.forEach(c => { if (n.classList.contains(c)) el.classList.add(c); });
+    if (n.classList.contains('dot')) {
+      el.style.background = safeColor(n.style.backgroundColor);
+      el.style.borderColor = safeColor(n.style.borderTopColor);
+    }
+    copy(n, el); to.appendChild(el);
+  });
+  copy(new DOMParser().parseFromString(String(html == null ? '' : html), 'text/html').body, out);
+  return out;
+}
 function showResult() {
   if (!G || !G.result) return;
   $('resTitle').textContent = G.result.title;
-  $('resDet').innerHTML = G.result.details;
+  $('resDet').replaceChildren(resultDetailNodes(G.result.details));
   $('resModal').classList.remove('hidden');
 }
 let autoReplayTimer = null;
@@ -6861,7 +6881,16 @@ function setRemoteRoleFromSnapshot() {
   myRole = null;
   for (let p = 1; p <= Math.min(6, G?.playerCount || playerCount); p++) if (seatOwners[p] === peer.id) { myRole = p; break; }
 }
+function validRemoteGame(g) {
+  if (!g || typeof g !== 'object' || ![9, 13, 19, 25].includes(g.size)) return false;
+  const pc = g.playerCount, r = (g.size - 1) / 2;
+  if (!Number.isInteger(pc) || pc < 2 || pc > 6) return false;
+  if (!Number.isInteger(g.turn) || g.turn < 1 || g.turn > pc) return false;
+  return Array.isArray(g.board) && g.board.length === 3 * r * (r + 1) + 1
+    && g.board.every(v => Number.isInteger(v) && v >= 0 && v <= pc);
+}
 function applySnapshot(data) {
+  if (data.G && !validRemoteGame(data.G)) return;
   const wasOver = !!G?.over;
   if (data.G) G = data.G;
   if (data.playerCount) playerCount = Math.max(2, Math.min(6, data.playerCount));
@@ -6870,7 +6899,7 @@ function applySnapshot(data) {
   while (seats.length < 7) seats.push('human');
   seats = Array.from({length:7}, (_, i) => i === 0 ? 0 : (seats[i] === 'ai' ? 'ai' : 'human'));
   if (Array.isArray(data.seatOwners)) seatOwners = data.seatOwners.slice(0, 7);
-  if (Array.isArray(data.seatNicknames)) seatNicknames = data.seatNicknames.slice(0, 7);
+  if (Array.isArray(data.seatNicknames)) seatNicknames = Array.from({ length: 7 }, (_, i) => String(data.seatNicknames[i] || '').slice(0, 12));
   roomPool = Object.assign(Object.create(null), data.roomPool || {});
   disconnectedNicknames = Object.assign(Object.create(null), data.disconnectedNicknames || {});
   roomCode = data.roomCode || roomCode;
@@ -6958,12 +6987,14 @@ function handleHostMessage(data, c) {
     const role = seatOwners.indexOf(c.peer);
     if (role < 1 || role > (G.playerCount || 0)) return;
     const candidate = data.G;
+    if (!validRemoteGame(candidate)) return;
     const last = candidate.hist && candidate.hist[candidate.hist.length - 1];
     const deadReview = G.phase === 'dead' && ['dead', 'playing', 'ended'].includes(candidate.phase) && candidate.size === G.size && candidate.playerCount === G.playerCount;
     if (G.turn !== role && !deadReview) return;
     const validMove = G.turn === role && !!last && last.by === role && candidate.playerCount === G.playerCount && candidate.size === G.size;
     const validResign = G.turn === role && !!candidate.out?.[role] && !G.out?.[role];
     if (!validMove && !validResign && !deadReview) return;
+    candidate.photoColors = G.photoColors; candidate.photoNames = G.photoNames;
     G = candidate; setSeen(); prev = -1;
     if (G.size !== SIDE * 2 - 1) { build(G.size); resizeCanvas(); }
     if (G.over && G.result) showResult();

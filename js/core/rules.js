@@ -182,7 +182,7 @@ function finishScore() {
   const rank = Array.from({length:G.playerCount||3},(_,i)=>i+1).filter(p => !G.out[p]).sort((a, b) => sc[b] - sc[a]);
   const top = rank.filter(p => sc[p] === sc[rank[0]]);
   const title = top.length > 1 ? `引き分け (${top.map(p => playerName(p)).join('・')} ${sc[rank[0]]}点)` : `${playerName(rank[0])}の勝ち (${sc[rank[0]]}点)`;
-  const row = p => `<div class="flex justify-between items-center gap-3"><span class="whitespace-nowrap"><span class="dot" style="background:${playerFill(p)};border-color:${playerStroke(p)}"></span>${playerName(p)}${G.out[p] ? ' (投了)' : ''}</span><span class="text-right">地 ${t[p]} ＋ 石 ${stones[p]} ＝ <strong>${sc[p]}点</strong></span></div>`;
+  const row = p => `<div class="flex justify-between items-center gap-3"><span class="whitespace-nowrap"><span class="dot" style="background:${playerFill(p)};border-color:${playerStroke(p)}"></span>${escHtml(playerName(p))}${G.out[p] ? ' (投了)' : ''}</span><span class="text-right">地 ${t[p]} ＋ 石 ${stones[p]} ＝ <strong>${sc[p]}点</strong></span></div>`;
   // 結果モーダルは順位順(同点は席順、投了した席は後ろ)に並べる。
   // 席番号順のままだと、グラフや結果カードの順位と食い違って見えるため。
   const order = Array.from({length:G.playerCount||3},(_,i)=>i+1).sort((a, b) => {
@@ -203,7 +203,7 @@ function resign() {
   G.out[p] = true; snd.click();
   if (activeCount() <= 1) {
     const w = Array.from({length:G.playerCount||3},(_,i)=>i+1).find(x => !G.out[x]); G.over = true;
-    G.result = { title: `${playerName(w)}の勝ち`, details: `${playerName(p)} が投了し、残りは ${playerName(w)} のみとなりました。` };
+    G.result = { title: `${playerName(w)}の勝ち`, details: `${escHtml(playerName(p))} が投了し、残りは ${escHtml(playerName(w))} のみとなりました。` };
     snd.win(); showResult(); if (typeof autoOpenReplayOnEnd === 'function') autoOpenReplayOnEnd();
   } else { G.passes = 0; nextTurn(); }
   if (typeof recordGameEvent === 'function') recordGameEvent({ type: 'resign', player: p });

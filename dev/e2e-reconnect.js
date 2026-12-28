@@ -158,9 +158,12 @@ const dbgState = p => p.evaluate(() => window.__hexagoDebug.state());
   check('guest rejoins after host recovery', guestRejoined, JSON.stringify(await net(guest)));
 
   const hostTurn = await dbgState(host);
-  const moved = hostTurn.turn === 1 ? await host.evaluate(() => { const d = window.__hexagoDebug; for (let i = 0; i < d.state().board.length; i++) if (!d.state().board[i] && d.sim(i)) return d.playMove(i); return false; }) : false;
-  const synced = await waitFor(async () => (await stones(guest)) >= (await stones(host)), 12000);
-  check('state syncs after recovery', moved && synced, 'host=' + await stones(host) + ' guest=' + await stones(guest));
+  // 切断中の代行AIが打つ前に参加者が戻ると参加者(2)の番のまま。番の側が打って、両方に届くことを見る。
+  const before = hostTurn.board.filter(Boolean).length;
+  const mover = hostTurn.turn === 1 ? host : guest;
+  const moved = await mover.evaluate(() => { const d = window.__hexagoDebug; for (let i = 0; i < d.state().board.length; i++) if (!d.state().board[i] && d.sim(i)) return d.playMove(i); return false; });
+  const synced = await waitFor(async () => (await stones(guest)) > before && (await stones(host)) > before, 12000);
+  check('state syncs after recovery', moved && synced, 'mover=' + hostTurn.turn + ' host=' + await stones(host) + ' guest=' + await stones(guest));
 
   // ---- C. host page reload (session resume + guest auto-rejoin) ----
   const stonesBeforeReload = await stones(host);

@@ -2,9 +2,12 @@
 const NAMES = ['', '黒', '白', '赤', '青', '黄', '紫'];
 // テーマ未設定時のフォールバック。青/紫はテーマ同様に明度差をつける
 const PLAYER_COLORS = [{fill:'#171717',stroke:'#333333'},{fill:'#ffffff',stroke:'#333333'},{fill:'#e4471f',stroke:'#333333'},{fill:'#0B4C9A',stroke:'#333333'},{fill:'#d68910',stroke:'#333333'},{fill:'#BE63F0',stroke:'#333333'}];
-function playerFill(p){ const o = (typeof G !== 'undefined' && G && G.photoColors && G.photoColors[p]); return (o && o.fill) || (theme.fill[p] || PLAYER_COLORS[p-1]?.fill || '#888888'); }
-function playerStroke(p){ const o = (typeof G !== 'undefined' && G && G.photoColors && G.photoColors[p]); return (o && o.stroke) || (theme.stroke[p] || PLAYER_COLORS[p-1]?.stroke || '#333333'); }
-function playerName(p){ const pn = (typeof G !== 'undefined' && G && G.photoNames && G.photoNames[p]); return pn || (theme.names && theme.names[p]) || NAMES[p] || `プレイヤー${p}`; }
+// 対戦相手・読み込みデータ由来の文字列を innerHTML に入れるときは必ず通す
+function escHtml(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch])); }
+function safeColor(c){ return typeof c === 'string' && /^(#[0-9a-f]{3,8}|rgba?\([\d\s.,%]+\))$/i.test(c) ? c : ''; }
+function playerFill(p){ const o = (typeof G !== 'undefined' && G && G.photoColors && G.photoColors[p]); return safeColor(o && o.fill) || (theme.fill[p] || PLAYER_COLORS[p-1]?.fill || '#888888'); }
+function playerStroke(p){ const o = (typeof G !== 'undefined' && G && G.photoColors && G.photoColors[p]); return safeColor(o && o.stroke) || (theme.stroke[p] || PLAYER_COLORS[p-1]?.stroke || '#333333'); }
+function playerName(p){ const pn = (typeof G !== 'undefined' && G && G.photoNames && G.photoNames[p]); return (typeof pn === 'string' && pn) || (theme.names && theme.names[p]) || NAMES[p] || `プレイヤー${p}`; }
 const mk = (id, name, bg, tx, board, line, card, bd, fills, edge, names) => ({
   id, name, bg, tx, board, line, card, bd,
   fill: [0, ...fills], stroke: [0, ...Array.from({length:6}, () => edge)],

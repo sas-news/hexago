@@ -394,7 +394,17 @@ function setRemoteRoleFromSnapshot() {
   myRole = null;
   for (let p = 1; p <= Math.min(6, G?.playerCount || playerCount); p++) if (seatOwners[p] === peer.id) { myRole = p; break; }
 }
+// 相手から届いた対局データの最低限の検査。合わないものは受け取らない。
+function validRemoteGame(g) {
+  if (!g || typeof g !== 'object' || ![9, 13, 19, 25].includes(g.size)) return false;
+  const pc = g.playerCount, r = (g.size - 1) / 2;
+  if (!Number.isInteger(pc) || pc < 2 || pc > 6) return false;
+  if (!Number.isInteger(g.turn) || g.turn < 1 || g.turn > pc) return false;
+  return Array.isArray(g.board) && g.board.length === 3 * r * (r + 1) + 1
+    && g.board.every(v => Number.isInteger(v) && v >= 0 && v <= pc);
+}
 function applySnapshot(data) {
+  if (data.G && !validRemoteGame(data.G)) return;
   const wasOver = !!G?.over;
   if (data.G) G = data.G;
   if (data.playerCount) playerCount = Math.max(2, Math.min(6, data.playerCount));
@@ -403,7 +413,7 @@ function applySnapshot(data) {
   while (seats.length < 7) seats.push('human');
   seats = Array.from({length:7}, (_, i) => i === 0 ? 0 : (seats[i] === 'ai' ? 'ai' : 'human'));
   if (Array.isArray(data.seatOwners)) seatOwners = data.seatOwners.slice(0, 7);
-  if (Array.isArray(data.seatNicknames)) seatNicknames = data.seatNicknames.slice(0, 7);
+  if (Array.isArray(data.seatNicknames)) seatNicknames = Array.from({ length: 7 }, (_, i) => String(data.seatNicknames[i] || '').slice(0, 12));
   roomPool = Object.assign(Object.create(null), data.roomPool || {});
   disconnectedNicknames = Object.assign(Object.create(null), data.disconnectedNicknames || {});
   roomCode = data.roomCode || roomCode;
@@ -493,12 +503,15 @@ function handleHostMessage(data, c) {
     const role = seatOwners.indexOf(c.peer);
     if (role < 1 || role > (G.playerCount || 0)) return;
     const candidate = data.G;
+    if (!validRemoteGame(candidate)) return;
     const last = candidate.hist && candidate.hist[candidate.hist.length - 1];
     const deadReview = G.phase === 'dead' && ['dead', 'playing', 'ended'].includes(candidate.phase) && candidate.size === G.size && candidate.playerCount === G.playerCount;
     if (G.turn !== role && !deadReview) return;
     const validMove = G.turn === role && !!last && last.by === role && candidate.playerCount === G.playerCount && candidate.size === G.size;
     const validResign = G.turn === role && !!candidate.out?.[role] && !G.out?.[role];
     if (!validMove && !validResign && !deadReview) return;
+    // 席の色・名前(写真読み込み)はホストのものを使い、参加者からは受け取らない
+    candidate.photoColors = G.photoColors; candidate.photoNames = G.photoNames;
     G = candidate; setSeen(); prev = -1;
     if (G.size !== SIDE * 2 - 1) { build(G.size); resizeCanvas(); }
     if (G.over && G.result) showResult();
