@@ -2865,11 +2865,15 @@
       for (i = 1; i <= pc; i++) { scores.push(ev[7 + i]); if (i !== turn && !outFlags[i] && ev[7 + i] > other) other = ev[7 + i]; }
       var lead = scores[turn] - other;
 
-      var best = list[0], pass = null;
-      for (i = 0; i < list.length; i++) if (list[i].move === -1) pass = list[i];
-      // A stone that gains less than ~1/4 point over passing is a pointless fill.
-      if (late && pass && pass.visits >= 4 && best.move !== -1 && pass.value >= best.value - NET_PASS_EPS) best = pass;
-      if (best.move === -1 && !late && list.length > 1) best = list[0].move === -1 ? list[1] : list[0];
+      // Passing is explored by force late in the game, so its visit count means nothing:
+      // choose it only on value.  A stone that gains less than ~1/4 point is a pointless fill.
+      var best = null, pass = null;
+      for (i = 0; i < list.length; i++) {
+        if (list[i].move === -1) pass = list[i];
+        else if (best === null) best = list[i];
+      }
+      if (best === null) best = pass;
+      else if (late && pass && pass.visits >= 4 && pass.value >= best.value - NET_PASS_EPS) best = pass;
       var move = best.move;
       if (options.resignThreshold != null && pc === 2 && win < +options.resignThreshold && lead < -0.15 * n && stoneCountRoot > n * 0.3) move = -2;
 
