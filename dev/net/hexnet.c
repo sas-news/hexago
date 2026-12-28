@@ -290,7 +290,7 @@ static void netval(const Pos*s,float*u,float*winout,float*scout){
 
 /* ---------- 探索木 ---------- */
 typedef struct {i32 child,n; float w,p; i16 mv; u8 dead;} Edge;
-typedef struct {i32 e0; i16 ne; i8 mover; u8 term; i32 n; float q0; float u[MAXP+1];} Node;
+typedef struct {i32 e0; i16 ne; i8 mover; u8 term,pf; i32 n; float q0; float u[MAXP+1];} Node;
 typedef struct {Node nd[MAXNODES]; Edge ed[MAXEDGES]; i32 nn,ne;} Tree;
 static Tree T0,T1,*T=&T0; static i32 root=-1; static Pos R;
 static u64 hist[MAXHIST]; static i32 histn;
@@ -318,7 +318,7 @@ static int superko(const Pos*s,int mv){ /* 根用: 取る手だけ過去局面�
   if(!a)return 0;memcpy(b,s->b,N);put(b,mv,s->turn);return seen_hash(hashb(b));
 }
 static int expand(int id,const Pos*s,int isroot){ /* 評価して候補手を作る */
-  Node*z=&T->nd[id];z->mover=(i8)s->turn;
+  Node*z=&T->nd[id];z->mover=(i8)s->turn;z->pf=s->passes>0;
   if(s->passes>=nactive(s)){z->term=1;termval(s,z->u);z->q0=z->u[s->turn];return 1;}
   static float fb[MAXN][NF],tp[MAXN],to[MAXN][OWN]; feats(s,&fb[0][0]);
   /* 局面ごとに乱数で選んだ対称形で評価する（並列 Worker の読みが同一にならない） */
@@ -352,6 +352,7 @@ static int sel(const Node*z,int isroot){
   float fpu=q-FPU*__builtin_sqrtf(vis);
   for(int k=0;k<z->ne;k++){if(e[k].dead)continue;
     if(isroot&&forcepass&&e[k].mv<0&&e[k].n<2+tot/20)return k;
+    if(z->pf&&z->n&&e[k].mv<0&&!e[k].n)return k; /* 直前がパス: 全員パスで終局した場合の採点を必ず読む */
     float v=(e[k].n?e[k].w/e[k].n:fpu)+c*e[k].p/(1+e[k].n);if(v>bv){bv=v;b=k;}}
   return b;
 }
