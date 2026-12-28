@@ -2873,7 +2873,11 @@
         else if (best === null) best = list[i];
       }
       if (best === null) best = pass;
-      else if (late && pass && pass.visits >= 4 && pass.value >= best.value - NET_PASS_EPS) best = pass;
+      else if (pass && pass.visits > 0) {
+        // When our pass ends the game its value is the exact final score.  Otherwise a few
+        // noisy visits must not end a live game: require that no contested region is left.
+        if (passEnds ? pass.value >= best.value : (late && !realDameRoot && pass.value >= best.value - NET_PASS_EPS)) best = pass;
+      }
       var move = best.move;
       if (options.resignThreshold != null && pc === 2 && win < +options.resignThreshold && lead < -0.15 * n && stoneCountRoot > n * 0.3) move = -2;
 
