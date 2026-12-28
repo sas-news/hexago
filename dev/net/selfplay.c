@@ -19,7 +19,7 @@ int main(int c,char**v){
   int full=atoi(v[6]);nopass=atoi(v[7]);static const int SZ[4]={9,13,19,25};long games=0,samples=0,moves=0;double ms=0;int first[7]={0};int gc[7]={0};
   while(now()<end){
     double x=rndf()*tot;int k=0;while(k<3&&x>=mix[k])x-=mix[k++];hx_init(SZ[k]);
-    float r=rndf();int pc=r<.45?2:r<.77?3:r<.90?4:r<.95?5:6;
+    float r=rndf();int pc=r<.20?2:r<.62?3:r<.84?4:r<.92?5:6; /* 実際の対局は3人以上が中心 */
     memset(&R,0,sizeof R);R.pc=pc;R.turn=1;R.last1=R.last2=-1;histn=0;T->nn=T->ne=0;root=-1;
     int rn=0,m=0,cap=N*8/5+20,ropen=rnd()%(3+N/20),over=0,stones=0;S_W=0.4f;
     if(rndf()<0.08){int h=rnd()%(N/8);while(h--){int i=rnd()%N;if(!R.b[i]&&put(R.b,i,1+rnd()%pc)<0){};}}
