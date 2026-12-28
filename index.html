@@ -18,7 +18,7 @@
 <meta property="og:url" content="https://sas-news.github.io/hexago/">
 <meta property="og:title" content="HEXAGO - 3人から打てる六角形の囲碁">
 <meta property="og:description" content="1位は残り全員に狙われる。無料・登録不要、リンクを送るだけで友達と対戦。">
-<meta property="og:image" content="https://sas-news.github.io/hexago/og.png">
+<meta property="og:image" content="https://sas-news.github.io/hexago/og.png?v=2">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="六角形の盤に4色の石が並ぶ HEXAGO の対局">
@@ -46,18 +46,49 @@ canvas{display:block;touch-action:manipulation}
 .dot{display:inline-block;width:11px;height:11px;border-radius:50%;border:1.5px solid;vertical-align:-1px;margin-right:3px}
 ::-webkit-scrollbar{width:6px}::-webkit-scrollbar-thumb{background:rgba(150,150,150,.3);border-radius:3px}
 
+/* ===== 盤面の大きさ =====
+   枠の縦横比(--board-ratio)は六角形に合わせて JS が決める。
+   大きさは「横幅いっぱい」と「画面の高さから他の部品を引いた残り」の小さい方。 */
+#appShell{max-width:760px}
+#cv{width:min(100%,calc((100vh - var(--board-chrome)) * var(--board-ratio)));width:min(100%,calc((100dvh - var(--board-chrome)) * var(--board-ratio)));
+  min-width:min(100%,280px);height:auto;aspect-ratio:var(--board-ratio)}
+body{--board-ratio:1.13;--board-chrome:300px}
+body:has(#firstHint:not(.hidden)),body:has(#netBar:not(.hidden)){--board-chrome:385px}
+.help-touch{display:none}
+@media (pointer:coarse){.help-touch{display:inline}.help-mouse{display:none}}
+@media (max-width:359px){#btnFriends{padding:7px 9px;font-size:11px}#appShell h1{font-size:19px;letter-spacing:0}#appShell header .w-9{width:32px}}
+/* スマホ縦: 盤だけ画面の端から端まで使う(本文の左右 12px の余白を打ち消す) */
+@media (max-width:639px) and (orientation:portrait){
+  body,body:has(#firstHint:not(.hidden)),body:has(#netBar:not(.hidden)){--board-chrome:230px}
+  #boardWrap{width:calc(100% + 24px);margin-left:-12px;margin-right:-12px}
+  #cv{border-radius:0}
+  #aiOvText{display:none}
+}
+/* スマホ横持ち: 盤を左に高さいっぱい、情報とボタンを右に置く */
+@media (max-height:520px) and (orientation:landscape){
+  body,body:has(#firstHint:not(.hidden)),body:has(#netBar:not(.hidden)){--board-chrome:16px;padding:8px}
+  body:not(.replaying) #appShell{display:grid;max-width:none;gap:0 12px;align-items:start;
+    grid-template-columns:auto minmax(230px,1fr);grid-template-rows:repeat(11,min-content) 1fr}
+  body:not(.replaying) #appShell > *{grid-column:2;margin-bottom:8px}
+  body:not(.replaying) #playArea{grid-column:1;grid-row:1 / -1;margin:0;width:auto}
+  body:not(.replaying) #cv{width:min(calc(100vw - 260px),calc((100dvh - 16px) * var(--board-ratio)))}
+  body:not(.replaying) #boardWrap{width:auto}
+  #aiOvText{display:none}
+}
+
 /* ===== リプレイ: 広い画面では盤面の横にパネルを収める ===== */
 /* 幅だけを基準にすると「横長でも背の低い画面」で盤面が縦に潰れるので、
    幅・高さの両方が足りるときだけ横並びにする(判定は JS の layoutReplayBar と揃える) */
 body.replaying #playArea{flex-direction:row;align-items:center;justify-content:center;gap:14px}
 body.replaying #boardWrap{width:auto;flex:0 0 auto}
-/* 盤面は常に正方形。min() で幅・高さの両方に収め、片方だけ縛らない */
-body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520px);aspect-ratio:1/1;flex:0 0 auto}
+body.replaying #cv{width:auto;height:auto;max-width:none;flex:0 0 auto}
 /* 幅が足りない/縦長: 盤面は横幅いっぱい、パネルは下 */
 @media (max-width:899px), (orientation:portrait){
   body.replaying #playArea{flex-direction:column;align-items:stretch}
-  body.replaying #boardWrap{width:100%}
-  body.replaying #cv{width:100%;height:auto;max-width:min(520px,92vw);max-height:none;margin-left:auto;margin-right:auto;flex:0 1 auto}
+  body.replaying #cv{width:min(100%,calc((100dvh - 24px) * var(--board-ratio)),620px);margin-left:auto;margin-right:auto;flex:0 1 auto}
+}
+@media (min-width:640px),(orientation:landscape){
+  body.replaying #boardWrap{max-width:100%}
 }
 /* 横並び: 盤面を正方形のまま縦に収め、パネルを右へ
    (スマホ横持ちの低い画面ではパネルが入らないので縦積みのまま) */
@@ -69,13 +100,12 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
      盤面は「パネル幅を除いた残り」と「画面の高さ」の小さい方に収める。
      高さだけで決めると、幅が足りない画面でブロックが画面からはみ出し、
      全体が右へずれて見える。
-     ※ 上限はプレイ時と同じ 520px。リプレイで急に巨大になると違和感があり、
-       対局中の盤面と同じ見た目で再生できるほうが自然。 */
+     リプレイで急に巨大にならないよう上限を置く。 */
   /* ページ本体は max-w-xl なので、そのままだとブロックが入りきらず右へずれる */
   body.replaying #appShell{max-width:none}
   body.replaying #playArea{justify-content:center;align-items:center;margin-left:auto;margin-right:auto;
-    --rp-board:min(calc(100vw - min(360px,34vw) - 14px - 24px), 78vh, 520px)}
-  body.replaying #cv{width:var(--rp-board);height:var(--rp-board);max-height:none;min-width:0;flex:0 0 auto}
+    --rp-board:min(calc(100vw - min(360px,34vw) - 14px - 24px), calc(78vh * var(--board-ratio)), 620px)}
+  body.replaying #cv{width:var(--rp-board);height:auto;min-width:0;flex:0 0 auto}
   body.replaying #boardWrap{min-width:0}
   body.replaying #replaySide{display:flex;flex-direction:column;justify-content:center;flex:0 0 auto;width:min(360px,34vw);max-height:min(92vh,640px);min-width:0}
   /* パネルは画面の高さいっぱいに使えるので、中身はスクロールさせない */
@@ -228,7 +258,7 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
 </style>
 </head>
 <body class="min-h-screen flex flex-col items-center justify-between p-3 sm:p-6 select-none">
-<div id="appShell" class="w-full max-w-xl flex flex-col items-center gap-4 sm:gap-5">
+<div id="appShell" class="w-full flex flex-col items-center gap-2.5 sm:gap-4">
   <header class="w-full grid grid-cols-[1fr_auto_1fr] items-center pt-1">
     <button id="btnFriends" type="button" class="btn-friends justify-self-start px-3 py-2 text-xs sm:text-sm font-bold rounded-full whitespace-nowrap active:scale-95 transition-all">友達と対戦</button>
     <h1 class="text-2xl sm:text-3xl font-extrabold tracking-wider text-center">HEXAGO</h1>
@@ -243,14 +273,14 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
     </div>
   </header>
 
-  <div id="statusCard" class="card w-full p-3.5 sm:p-4 rounded-xl flex flex-col gap-3 text-sm sm:text-base">
+  <div id="statusCard" class="card w-full px-3 py-2 sm:p-4 rounded-xl flex flex-col gap-1.5 sm:gap-3 text-sm sm:text-base">
     <div class="flex items-center justify-between font-medium">
       <div class="flex items-center gap-2"><span class="opacity-70">手番:</span><span id="turnInd" class="font-bold underline decoration-2 underline-offset-4" aria-live="polite"></span></div>
       <div id="modeBadge" class="text-xs px-2.5 py-1 rounded-full font-semibold border opacity-80"></div>
     </div>
     <div class="flex items-center justify-between text-xs sm:text-sm pt-1 border-t border-current/10">
-      <div class="flex-1 min-w-0 flex flex-col gap-1"><span class="opacity-70">現在の石数:</span><span id="dmg" class="grid gap-x-2 gap-y-1 min-w-0"></span></div>
-      <div class="flex items-center gap-1.5"><span class="opacity-70">コミ:</span><span class="font-bold">なし</span></div>
+      <div class="flex-1 min-w-0 flex flex-col gap-1"><span class="opacity-70 hidden sm:inline">現在の石数:</span><span id="dmg" class="grid gap-x-2 gap-y-1 min-w-0"></span></div>
+      <div class="hidden sm:flex items-center gap-1.5"><span class="opacity-70">コミ:</span><span class="font-bold">なし</span></div>
     </div>
   </div>
 
@@ -263,7 +293,7 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
   <!-- 盤面 + (リプレイ時のみ) 横パネル。横画面では左右に収まる -->
   <div id="playArea" class="w-full flex flex-col items-center gap-3">
     <div id="boardWrap" class="flex justify-center items-center relative w-full">
-      <canvas id="cv" class="w-full aspect-square cursor-pointer max-w-[520px] rounded-lg" role="img" aria-label="HEXAGO の盤面（交点をタップして着手）"></canvas>
+      <canvas id="cv" class="cursor-pointer rounded-lg" role="img" aria-label="HEXAGO の盤面（交点をタップして着手）"></canvas>
       <div id="aiOv" class="absolute top-2 left-2 z-10 flex items-start justify-start hidden pointer-events-none">
         <div class="card px-3 py-2 rounded-full shadow-lg font-bold text-sm flex items-center gap-2" style="color:var(--tx);background:var(--card);border-color:var(--bd)"><div class="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin"></div><span id="aiOvText">AI 思考中...</span></div>
       </div>
@@ -271,10 +301,10 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
     <div id="replaySide" class="hidden w-full"></div>
   </div>
 
-  <div class="w-full flex justify-between items-center gap-3">
-    <button id="btnUndo" class="btn flex-1 py-2.5 px-4 text-xs sm:text-sm font-bold rounded-xl hover:opacity-80 active:scale-95 transition-all shadow-sm disabled:opacity-40">1手戻る</button>
-    <button id="btnPass" class="btn flex-1 py-2.5 px-4 text-xs sm:text-sm font-bold rounded-xl hover:opacity-80 active:scale-95 transition-all shadow-sm">パス</button>
-    <button id="btnResign" class="flex-1 py-2.5 px-4 text-xs sm:text-sm font-bold border border-red-500/50 text-red-600 rounded-xl hover:bg-red-500/10 active:scale-95 transition-all shadow-sm">投了</button>
+  <div id="gameButtons" class="w-full flex justify-between items-center gap-3">
+    <button id="btnUndo" class="btn flex-1 py-3 px-4 text-xs sm:text-sm font-bold rounded-xl hover:opacity-80 active:scale-95 transition-all shadow-sm disabled:opacity-40">1手戻る</button>
+    <button id="btnPass" class="btn flex-1 py-3 px-4 text-xs sm:text-sm font-bold rounded-xl hover:opacity-80 active:scale-95 transition-all shadow-sm">パス</button>
+    <button id="btnResign" class="flex-1 py-3 px-4 text-xs sm:text-sm font-bold border border-red-500/50 text-red-600 rounded-xl hover:bg-red-500/10 active:scale-95 transition-all shadow-sm">投了</button>
   </div>
 
   <div id="bnAutoPass" class="hidden w-full card rounded-xl px-3 py-2 text-xs sm:text-sm flex flex-col gap-2 shadow-sm" aria-live="polite"></div>
@@ -312,7 +342,7 @@ body.replaying #cv{width:auto;height:auto;max-width:none;max-height:min(78vh,520
     <span class="font-medium">対局終了</span><span class="flex items-center gap-3"><button id="btnShowResult" class="font-bold underline hover:opacity-70">結果を見る</button></span>
   </div>
 
-  <p class="text-xs opacity-60 text-center leading-relaxed">PC: 交点のホバーでプレビュー・クリックで打つ / スマホ: 1タップ目プレビュー、同じ交点を2タップ目で確定<br>石は6方向の空点(呼吸点)がすべて無くなると取られます</p>
+  <p id="boardHelp" class="text-xs opacity-60 text-center leading-relaxed"><span class="help-touch">タップで置く場所を選び、同じ場所をもう一度タップで決定</span><span class="help-mouse">交点をクリックして打ちます</span><br>石は6方向の空点(呼吸点)がすべて無くなると取られます</p>
 </div>
 <div></div>
 
@@ -5687,9 +5717,12 @@ function maybeAI() {
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
 function mine() { return mode === 'online' ? Number.isInteger(myRole) && G.turn === myRole && !aiSeatOf(myRole) : seats[G.turn] === 'human'; }
+const BOARD_MARGIN = 0.56;
+function boardRatio() { const s = SIDE - 1; return (2 * s + 2 * BOARD_MARGIN) / (2 * s * 0.866 + 2 * BOARD_MARGIN); }
 function metrics() {
-  const w = cv.getBoundingClientRect().width, pad = w * 0.07, cell = (w - pad * 2) / (2 * (SIDE - 1));
-  return { w, cell, pos: i => [w / 2 + cell * (P[i][0] + P[i][1] / 2), w / 2 + cell * P[i][1] * 0.866] };
+  const { width: w, height: h } = cv.getBoundingClientRect(), s = SIDE - 1;
+  const cell = Math.min(w / (2 * s + 2 * BOARD_MARGIN), h / (2 * s * 0.866 + 2 * BOARD_MARGIN));
+  return { w, h, cell, pos: i => [w / 2 + cell * (P[i][0] + P[i][1] / 2), h / 2 + cell * P[i][1] * 0.866] };
 }
 function hit(e) {
   const { w, cell, pos } = metrics(), rc = cv.getBoundingClientRect();
@@ -5720,7 +5753,11 @@ cv.addEventListener('click', e => {
 
 // --- ./js/ui/render.js ---
 let canvasSyncTimer = null;
+let drawnSide = 0;
 function resizeCanvas() {
+  if (!G) return; // 起動中(盤を作る前)の resize 通知
+  drawnSide = SIDE;
+  document.body.style.setProperty('--board-ratio', boardRatio().toFixed(4));
   const rc = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
   const w = Math.round(rc.width * d), h = Math.round(rc.height * d);
   if (w > 0 && h > 0 && (cv.width !== w || cv.height !== h)) { cv.width = w; cv.height = h; }
@@ -5735,16 +5772,18 @@ function syncCanvasSoon() {
   setTimeout(resizeCanvas, 520);
 }
 window.addEventListener('resize', resizeCanvas);
+if (typeof ResizeObserver === 'function') new ResizeObserver(resizeCanvas).observe(cv);
 window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 120));
 function stone(x, y, r, p, alpha) {
   ctx.save(); ctx.globalAlpha = alpha; ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
   ctx.fillStyle = playerFill(p); ctx.fill(); ctx.strokeStyle = playerStroke(p); ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
 }
 function render() {
+  if (SIDE !== drawnSide) return resizeCanvas(); // 路数が変わると枠の縦横比も変わる
   const rp = (typeof HexagoReplayView !== 'undefined' && HexagoReplayView.active()) ? HexagoReplayView.position() : null;
   if (rp) return renderReplay(rp);
-  const { w, cell, pos } = metrics(), s = SIDE - 1, r0 = cell * 0.44;
-  ctx.fillStyle = theme.board; ctx.fillRect(0, 0, w, w);
+  const { w, h, cell, pos } = metrics(), s = SIDE - 1, r0 = cell * 0.44;
+  ctx.fillStyle = theme.board; ctx.fillRect(0, 0, w, h);
   ctx.strokeStyle = theme.line; ctx.lineWidth = 1; ctx.beginPath();
   for (let i = 0; i < P.length; i++) { const [x, y] = pos(i); for (const d of [0, 1, 2]) { const n = NB[i].find(k => P[k][0] === P[i][0] + DIRS[d][0] && P[k][1] === P[i][1] + DIRS[d][1]); if (n !== undefined) { const [x2, y2] = pos(n); ctx.moveTo(x, y); ctx.lineTo(x2, y2); } } }
   ctx.stroke();
@@ -5825,8 +5864,8 @@ function makeBoardThumb(entry) {
   try { return c.toDataURL('image/png'); } catch (e) { return ''; }
 }
 function renderReplay(pos) {
-  const { w, cell, pos: point } = metrics(), s = SIDE - 1, r0 = cell * 0.44;
-  ctx.fillStyle = theme.board; ctx.fillRect(0, 0, w, w);
+  const { w, h, cell, pos: point } = metrics(), s = SIDE - 1, r0 = cell * 0.44;
+  ctx.fillStyle = theme.board; ctx.fillRect(0, 0, w, h);
   ctx.strokeStyle = theme.line; ctx.lineWidth = 1; ctx.beginPath();
   for (let i = 0; i < P.length; i++) { const [x, y] = point(i); for (const d of [0, 1, 2]) { const n = NB[i].find(k => P[k][0] === P[i][0] + DIRS[d][0] && P[k][1] === P[i][1] + DIRS[d][1]); if (n !== undefined) { const [x2, y2] = point(n); ctx.moveTo(x, y); ctx.lineTo(x2, y2); } } }
   ctx.stroke();

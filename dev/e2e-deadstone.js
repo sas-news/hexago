@@ -122,8 +122,8 @@ function check(name, ok, detail) {
   const [wq, wr] = P[dead.group[0]];
   const pt = await page.evaluate(({ q, r }) => {
     const rc = document.getElementById('cv').getBoundingClientRect();
-    const w = rc.width, pad = w * 0.07, cell = (w - pad * 2) / (2 * 4);
-    return { x: rc.left + w / 2 + cell * (q + r / 2), y: rc.top + w / 2 + cell * r * 0.866 };
+    const [x, y] = metrics().pos(M[q + ',' + r]);
+    return { x: rc.left + x, y: rc.top + y };
   }, { q: wq, r: wr });
   await page.mouse.click(pt.x, pt.y);
   await page.waitForTimeout(200);

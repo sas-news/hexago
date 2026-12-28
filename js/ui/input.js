@@ -2,9 +2,13 @@
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
 function mine() { return mode === 'online' ? Number.isInteger(myRole) && G.turn === myRole && !aiSeatOf(myRole) : seats[G.turn] === 'human'; }
+// 盤の枠は六角形にぴったり合わせる。余白は石の半径＋枠線ぶんだけ(交点間隔に対する比)。
+const BOARD_MARGIN = 0.56;
+function boardRatio() { const s = SIDE - 1; return (2 * s + 2 * BOARD_MARGIN) / (2 * s * 0.866 + 2 * BOARD_MARGIN); }
 function metrics() {
-  const w = cv.getBoundingClientRect().width, pad = w * 0.07, cell = (w - pad * 2) / (2 * (SIDE - 1));
-  return { w, cell, pos: i => [w / 2 + cell * (P[i][0] + P[i][1] / 2), w / 2 + cell * P[i][1] * 0.866] };
+  const { width: w, height: h } = cv.getBoundingClientRect(), s = SIDE - 1;
+  const cell = Math.min(w / (2 * s + 2 * BOARD_MARGIN), h / (2 * s * 0.866 + 2 * BOARD_MARGIN));
+  return { w, h, cell, pos: i => [w / 2 + cell * (P[i][0] + P[i][1] / 2), h / 2 + cell * P[i][1] * 0.866] };
 }
 function hit(e) {
   const { w, cell, pos } = metrics(), rc = cv.getBoundingClientRect();

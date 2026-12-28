@@ -2,7 +2,11 @@
 // 盤面(cv)の実寸は CSS が決める。ここは「CSS 上の大きさにバッキングストアを合わせる」だけ。
 // サイズ変更でバッキングストアが消えるため、必ず描き直す。
 let canvasSyncTimer = null;
+let drawnSide = 0;
 function resizeCanvas() {
+  if (!G) return; // 起動中(盤を作る前)の resize 通知
+  drawnSide = SIDE;
+  document.body.style.setProperty('--board-ratio', boardRatio().toFixed(4));
   const rc = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
   const w = Math.round(rc.width * d), h = Math.round(rc.height * d);
   if (w > 0 && h > 0 && (cv.width !== w || cv.height !== h)) { cv.width = w; cv.height = h; }
@@ -19,17 +23,20 @@ function syncCanvasSoon() {
   setTimeout(resizeCanvas, 520);
 }
 window.addEventListener('resize', resizeCanvas);
+// 案内や通知の出し入れで盤の実寸だけが変わったときも、ぼやけないよう描き直す
+if (typeof ResizeObserver === 'function') new ResizeObserver(resizeCanvas).observe(cv);
 window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 120));
 function stone(x, y, r, p, alpha) {
   ctx.save(); ctx.globalAlpha = alpha; ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
   ctx.fillStyle = playerFill(p); ctx.fill(); ctx.strokeStyle = playerStroke(p); ctx.lineWidth = 2; ctx.stroke(); ctx.restore();
 }
 function render() {
+  if (SIDE !== drawnSide) return resizeCanvas(); // 路数が変わると枠の縦横比も変わる
   // リプレイ中はメイン盤面に「その手の局面」を描く(ポップアップしない)
   const rp = (typeof HexagoReplayView !== 'undefined' && HexagoReplayView.active()) ? HexagoReplayView.position() : null;
   if (rp) return renderReplay(rp);
-  const { w, cell, pos } = metrics(), s = SIDE - 1, r0 = cell * 0.44;
-  ctx.fillStyle = theme.board; ctx.fillRect(0, 0, w, w);
+  const { w, h, cell, pos } = metrics(), s = SIDE - 1, r0 = cell * 0.44;
+  ctx.fillStyle = theme.board; ctx.fillRect(0, 0, w, h);
   ctx.strokeStyle = theme.line; ctx.lineWidth = 1; ctx.beginPath();
   for (let i = 0; i < P.length; i++) { const [x, y] = pos(i); for (const d of [0, 1, 2]) { const n = NB[i].find(k => P[k][0] === P[i][0] + DIRS[d][0] && P[k][1] === P[i][1] + DIRS[d][1]); if (n !== undefined) { const [x2, y2] = pos(n); ctx.moveTo(x, y); ctx.lineTo(x2, y2); } } }
   ctx.stroke();
@@ -115,8 +122,8 @@ function makeBoardThumb(entry) {
 // リプレイ局面のメイン盤面描画。render() と同じ座標系で盤線はそのまま、
 // 石と最終手マーカーだけを再生中の局面で置き換える。
 function renderReplay(pos) {
-  const { w, cell, pos: point } = metrics(), s = SIDE - 1, r0 = cell * 0.44;
-  ctx.fillStyle = theme.board; ctx.fillRect(0, 0, w, w);
+  const { w, h, cell, pos: point } = metrics(), s = SIDE - 1, r0 = cell * 0.44;
+  ctx.fillStyle = theme.board; ctx.fillRect(0, 0, w, h);
   ctx.strokeStyle = theme.line; ctx.lineWidth = 1; ctx.beginPath();
   for (let i = 0; i < P.length; i++) { const [x, y] = point(i); for (const d of [0, 1, 2]) { const n = NB[i].find(k => P[k][0] === P[i][0] + DIRS[d][0] && P[k][1] === P[i][1] + DIRS[d][1]); if (n !== undefined) { const [x2, y2] = point(n); ctx.moveTo(x, y); ctx.lineTo(x2, y2); } } }
   ctx.stroke();
