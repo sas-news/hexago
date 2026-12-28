@@ -78,6 +78,9 @@ window.__hexagoDebug = {
     try { return typeof aiSeatOf === 'function' && G && aiSeatOf(G.turn); } catch (e) { return false; }
   }
 
+  // 終局後・死に石確認中・AIの思考中は操作を受け付けない
+  const canAct = () => !!G && !G.over && G.phase === 'playing' && !isBusy();
+
   const Agent = {
     // --- 状態 ---
     state: () => D.state(),
@@ -93,14 +96,15 @@ window.__hexagoDebug = {
     },
     // --- 着手 ---
     move: (point) => {
+      if (!canAct()) return false;
       if (!Number.isInteger(point) || point < 0 || point >= G.board.length) return false;
       const ok = play(point);
       if (ok) after();
       return ok;
     },
-    pass: () => { D.pass(); return true; },
+    pass: () => { if (!canAct()) return false; D.pass(); return true; },
     resign: () => {
-      if (!G || G.over) return false;
+      if (!canAct()) return false;
       resign(); after();
       return true;
     },

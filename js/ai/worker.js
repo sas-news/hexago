@@ -1,7 +1,7 @@
 // ===== AI Worker =====
 // js/ai/engine.js（dev/ai-engine.js のコピー）を読み込み、盤面探索の要求を処理する。
 // メインスレッドの js/ai/pool.js から new Worker('js/ai/worker.js') で起動される。
-importScripts('./engine.js');
+importScripts('./net.js', './engine.js');
 
 var __hexEngines = Object.create(null);
 

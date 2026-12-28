@@ -163,6 +163,34 @@
 
   var DEFAULT_BUDGET_MS = 2500;
 
+  /* ------------------------------------------------------------------ *
+   *  Neural search core (js/ai/net.js = dev/net/hexnet.c + trained weights).
+   *  Returns null when the data is not loaded or WASM SIMD is unavailable;
+   *  the engine then falls back to the pure-JS MCTS below.
+   * ------------------------------------------------------------------ */
+  var netCore;
+  function loadNet() {
+    if (netCore !== undefined) return netCore;
+    var d = globalScope && globalScope.HexagoNetData;
+    if (!d) return null;                    // may still be loaded later
+    netCore = null;
+    try {
+      var bytes = function (b64) {
+        if (typeof atob !== 'function') return new Uint8Array(Buffer.from(b64, 'base64'));
+        var s = atob(b64), a = new Uint8Array(s.length);
+        for (var i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+        return a;
+      };
+      var x = new WebAssembly.Instance(new WebAssembly.Module(bytes(d.wasm)), {}).exports;
+      var q = new Int8Array(bytes(d.weights).buffer), sc = new Float32Array(bytes(d.scale).buffer);
+      if (q.length !== x.hx_nw()) throw new Error('weight size mismatch');
+      var w = new Float32Array(x.memory.buffer, x.hx_weights(), q.length);
+      for (var k = 0; k < q.length; k++) w[k] = q[k] * sc[k >> 9];
+      netCore = x;
+    } catch (err) { netCore = null; }
+    return netCore;
+  }
+
   function createEngine(opts) {
     opts = opts || {};
     var geo = geometry(opts.size | 0);
@@ -188,9 +216,14 @@
     var EXPAND_THRESH = opts.expandThresh != null ? (opts.expandThresh | 0) : 3;
     var PW_K0 = opts.pwK0 != null ? +opts.pwK0 : 8;
     var PW_K1 = opts.pwK1 != null ? +opts.pwK1 : 2.5;
+    var ROOT_K0 = opts.rootK0 != null ? +opts.rootK0 : 16;
+    var ROOT_K1 = opts.rootK1 != null ? +opts.rootK1 : 1.0;
     var USE_PRIOR = opts.usePrior !== false;
     var MARGIN_2P = opts.margin2p != null ? +opts.margin2p : styleMargin2P;
     var TREE_REUSE = opts.treeReuse !== false;
+    var USE_NET = opts.net !== false;
+    var NET_FILTER = opts.netFilter === true;
+    var NET_PASS_EPS = opts.netPassEps != null ? +opts.netPassEps : 0.0015;
     var RANK_BLEND = opts.rankBlend != null ? Math.max(0, Math.min(1, +opts.rankBlend)) : styleRankBlend;
     var RAVE_K = opts.raveK != null ? +opts.raveK : 1000;
     var MAX_DEPTH = Math.max(40, 2 * n + 40);
@@ -2354,6 +2387,8 @@
         };
       }
 
+      if (USE_NET && loadNet()) return netThink(state, options, legalMark, passEnds, start, budgetMs, maxPlayouts, seed);
+
       var root = null;
       var oldRoot = engine._root;
       var outSig = 0;
@@ -2497,8 +2532,10 @@
           // Progressive widening at internal nodes: deepen promising variations
           // instead of exhausting all 60-120 untried moves before depth 2.
           var allowExpand = node.untried.length > 0;
-          if (allowExpand && !isAtRoot && PW_K1 > 0 && node.children && node.children.length > 0) {
-            var maxK = PW_K0 + PW_K1 * Math.sqrt(node.n);
+          if (allowExpand && PW_K1 > 0 && node.children && node.children.length > 0) {
+            // The root is widened too: on 19/25 boards trying every legal point first
+            // used up the whole budget and left ~14 visits per move at depth 2.
+            var maxK = isAtRoot ? ROOT_K0 + ROOT_K1 * Math.sqrt(node.n) : PW_K0 + PW_K1 * Math.sqrt(node.n);
             if (node.children.length >= maxK) allowExpand = false;
           }
           if (allowExpand) {
@@ -2776,6 +2813,72 @@
         rootMoves: rootMoves,
         elapsedMs: nowMs() - start,
         engine: VERSION
+      };
+    }
+
+    // PUCT search guided by the policy/value/ownership network.
+    function netThink(state, options, legalMark, passEnds, start, budgetMs, maxPlayouts, seed) {
+      var x = netCore, pc = pcCur, turn = rootMover, i;
+      x.hx_init(geo.size);
+      var io = new Int32Array(x.memory.buffer, x.hx_io(), 4 * n + 64);
+      var fb = new Float64Array(x.memory.buffer, x.hx_seen(), 2048);
+      for (i = 0; i < n; i++) { io[i] = srcBoard[i]; io[n + i] = (legalMark[i] && !(NET_FILTER && mvHopeless[i])) ? 0 : 1; }
+      var seen = state.seen ? Array.from(state.seen) : [];
+      seen = seen.slice(-2048);
+      for (i = 0; i < seen.length; i++) fb[i] = seen[i];
+      var g = 2 * n, outMask = 0;
+      for (i = 1; i <= pc; i++) if (outFlags[i]) outMask |= 1 << i;
+      // Late in the game always look at passing, so that "nothing left to gain" is noticed.
+      var late = stoneCountRoot >= n * 0.45 || passEnds;
+      io[g] = pc; io[g + 1] = turn; io[g + 2] = state.passes | 0; io[g + 3] = outMask;
+      io[g + 4] = state.last >= 0 ? state.last : -1; io[g + 5] = state.last2 >= 0 ? state.last2 : -1;
+      io[g + 6] = seed || 1; io[g + 7] = late ? 1 : 0;
+      x.hx_set(seen.length);
+
+      var playouts = 0, deadline = start + budgetMs, t0 = nowMs(), chunk = 4, m = 0, list = [];
+      var read = function () {
+        m = x.hx_result(); list = [];
+        for (var k = 0; k < m; k++) list.push({ move: io[2 * k], visits: io[2 * k + 1], value: fb[2 * k], prior: fb[2 * k + 1] });
+        list.sort(function (a, b) { return b.visits - a.visits || b.prior - a.prior; });
+      };
+      var sum = function () { for (var s = 0, k = 0; k < list.length; k++) s += list[k].visits; return s; };
+      while (maxPlayouts < 0 || playouts < maxPlayouts) {
+        var want = maxPlayouts < 0 ? chunk : Math.min(chunk, maxPlayouts - playouts);
+        var got = x.hx_run(want);
+        playouts += got;
+        var t = nowMs();
+        if (got < want) break;              // tree memory exhausted
+        if (maxPlayouts < 0) {
+          if (t >= deadline) break;
+          var rate = playouts / Math.max(0.05, t - t0);
+          chunk = Math.max(1, Math.min(64, Math.floor(rate * Math.min(40, deadline - t))));
+          // stop early when the runner-up can no longer catch up
+          if (playouts >= 64) { read(); if (list.length < 2 || list[0].visits - list[1].visits > rate * (deadline - t)) break; }
+        }
+        if (options.onProgress) {
+          try { options.onProgress({ visits: playouts, playouts: playouts, elapsedMs: t - start, bestMove: -1 }); } catch (err) { /* ignore */ }
+        }
+      }
+      read();
+      var ev = new Float64Array(x.memory.buffer, x.hx_eval(), 14);
+      var win = ev[turn], other = -1e9, scores = [0];
+      for (i = 1; i <= pc; i++) { scores.push(ev[7 + i]); if (i !== turn && !outFlags[i] && ev[7 + i] > other) other = ev[7 + i]; }
+      var lead = scores[turn] - other;
+
+      var best = list[0], pass = null;
+      for (i = 0; i < list.length; i++) if (list[i].move === -1) pass = list[i];
+      // A stone that gains less than ~1/4 point over passing is a pointless fill.
+      if (late && pass && pass.visits >= 4 && best.move !== -1 && pass.value >= best.value - NET_PASS_EPS) best = pass;
+      if (best.move === -1 && !late && list.length > 1) best = list[0].move === -1 ? list[1] : list[0];
+      var move = best.move;
+      if (options.resignThreshold != null && pc === 2 && win < +options.resignThreshold && lead < -0.15 * n && stoneCountRoot > n * 0.3) move = -2;
+
+      var moves = [];
+      for (i = 0; i < list.length; i++) if (list[i].visits > 0) moves.push({ move: list[i].move, visits: list[i].visits, winrate: list[i].value, value: list[i].value });
+      if (!moves.length) moves.push({ move: move, visits: 1, winrate: win, value: win });
+      return {
+        move: move, net: true, visits: sum(), playouts: playouts, winrate: win, value: lead / n, scores: scores,
+        bestMoves: moves.slice(0, 8), rootMoves: moves, elapsedMs: nowMs() - start, engine: VERSION + '+net'
       };
     }
 

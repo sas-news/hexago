@@ -3,6 +3,7 @@
 // 単一HTML配信（GASプロキシ等）時は index.html 内の <script id="ai-engine-src" type="text/plain">
 // から Blob Worker を生成し、外部ファイル読み込みなしで並列探索（root parallel MCTS）を行う。
 // 開発用の分割読み込み時は js/ai/worker.js を直接起動する。
+// 探索の主役は js/ai/net.js（学習済みネット + WASM）。WASM SIMD が使えない環境では engine.js の純JS MCTS が打つ。
 // Worker が使えない環境（file:// や厳しいサンドボックス）ではメインスレッド MCTS にフォールバックし、
 // それも失敗した場合だけ従来の1手読み AI (aiChoose) にフォールバックする。
 // AI 設定: テンポ（'fast' 高速・盤サイズ別自動最適 / 'deep' 長考・盤サイズ別自動最適）。棋風は最強の balanced に統一。
@@ -47,8 +48,9 @@ const AI_WORKER_GLUE = [
 ].join('\n');
 
 function aiEngineSourceText() {
-  const el = typeof document !== 'undefined' && document.getElementById('ai-engine-src');
-  return el ? el.textContent.trim() : '';
+  if (typeof document === 'undefined') return '';
+  const el = document.getElementById('ai-engine-src'), net = document.getElementById('ai-net-src');
+  return el ? (net ? net.textContent.trim() + '\n' : '') + el.textContent.trim() : '';
 }
 function currentAIMode() {
   return (typeof aiMode === 'string' && (aiMode === 'deep' || aiMode === 'beta')) ? 'deep' : 'fast';
@@ -190,6 +192,8 @@ function aiStateSnapshot() {
     out: G.out.slice(),
     passes: G.passes,
     seen: G.seen.slice(),
+    last: G.last,
+    last2: G.hist.length ? G.hist[G.hist.length - 1].last : -1,
   };
 }
 function aiThinkOnSlot(slot, state, budgetMs) {
@@ -215,6 +219,12 @@ function mergeAIResults(results, state) {
   // 全 Worker が即パス／投了を返した場合はそのまま尊重する
   if (results.every(r => r && r.move === -2)) return Object.assign({}, results[0], { workers: results.length });
   if (results.every(r => r && r.move === -1)) return Object.assign({}, results[0], { workers: results.length });
+  // ネット探索は終局も読み切っているので、過半数がパス／投了ならそれに従う
+  const isNet = results.every(r => r && r.net);
+  if (isNet) for (const stop of [-2, -1]) {
+    const agree = results.filter(r => r.move === stop || (stop === -1 && r.move === -2));
+    if (agree.length * 2 > results.length) return Object.assign({}, agree.find(r => r.move === stop) || agree[0], { move: stop, workers: results.length });
+  }
   const acc = new Map();
   for (const r of results) {
     const list = (Array.isArray(r.rootMoves) && r.rootMoves.length) ? r.rootMoves : (r.bestMoves || []);
@@ -231,6 +241,7 @@ function mergeAIResults(results, state) {
   }
   let best = null, bestVal = -Infinity;
   for (const c of acc.values()) {
+    if (isNet && c.move < 0 && acc.size > 1) continue;
     const v = c.wn ? c.wsum / c.wn : 0;
     if (!best || c.visits > best.visits || (c.visits === best.visits && v > bestVal)) { best = c; bestVal = v; }
   }

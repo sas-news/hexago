@@ -660,7 +660,8 @@ section('6. determinism (seed + maxPlayouts)');
     const sum = isArr ? rm.rootMoves.reduce((a, m) => a + m.visits, 0) : -1;
     const covered = isArr && rm.bestMoves.every(b => rm.rootMoves.some(m => m.move === b.move));
     check('result.rootMoves present and well formed ({move, visits, winrate, value})', isArr && okFields);
-    check('rootMoves covers all expanded root children (61-point empty board)', isArr && rm.rootMoves.length >= 50, isArr ? rm.rootMoves.length + ' moves' : 'missing');
+    // 根は訪問数に応じて候補を広げる（16 + √n）。全合法手を先に試すと大盤面で読みが浅くなる
+    check('root is progressively widened (61-point empty board)', isArr && rm.rootMoves.length >= 16 && rm.rootMoves.length <= 16 + Math.sqrt(rm.visits) + 1, isArr ? rm.rootMoves.length + ' moves' : 'missing');
     check('rootMoves visits sum <= result.visits', isArr && sum <= rm.visits, sum + ' <= ' + rm.visits);
     check('bestMoves is a subset of rootMoves', covered);
   }
