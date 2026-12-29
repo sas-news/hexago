@@ -760,7 +760,7 @@ weights: "////AAD/AP8AAP//AAH//wD/Af8BAAABAAD+/////wACAP7b/gL9AAH/AQAH/QMA/QD0AQ
 <script id="ai-engine-src" type="text/plain">
 /*!
  * HEXAGO AI engine — self-contained MCTS/UCT player for hexagonal Go.
- * Version: 3.0.0
+ * Version: 3.1.0
  *
  * Runs in Node (module.exports) and inside a Web Worker (`self.HexagoAI`).
  * No dependencies, no DOM, no network, no eval.  ES2017-compatible.
@@ -782,7 +782,7 @@ weights: "////AAD/AP8AAP//AAH//wD/Af8BAAABAAD+/////wACAP7b/gL9AAH/AQAH/QMA/QD0AQ
 (function (globalScope) {
   'use strict';
 
-  var VERSION = 'hexago-mcts/3.0.0';
+  var VERSION = 'hexago-mcts/3.1.0';
 
   /* ------------------------------------------------------------------ *
    *  Utilities
@@ -3030,7 +3030,129 @@ weights: "////AAD/AP8AAP//AAH//wD/Af8BAAABAAD+/////wACAP7b/gL9AAH/AQAH/QMA/QD0AQ
      *  think()
      * ------------------------------------------------------------------ */
 
+    // ---- "Is there still something to take?" ----------------------------------
+    // Win probability saturates once the game is decided, so neither the search nor
+    // the pass gate can be trusted to notice the last dame or a killable group.  A
+    // pass is only allowed when this list is empty.  Entries: {move, gain}.
+    function remainingWork(legal, turn) {
+      var work = [], isLegal = new Uint8Array(n), i, k, mv, gain;
+      for (i = 0; i < legal.length; i++) if (legal[i] >= 0) isLegal[legal[i]] = 1;
+      // Neutral areas once dead stones are lifted: they touch two or more live colours, so
+      // dead stones lying in them hide points that belong to whoever cleans them up.
+      var neutral = new Uint8Array(n), vis = new Uint8Array(n);
+      for (i = 0; i < n; i++) {
+        if (cleanBoard[i] !== 0 || vis[i]) continue;
+        var q = [i], cols = 0; vis[i] = 1;
+        for (k = 0; k < q.length; k++) for (var j = nbOff[q[k]]; j < nbOff[q[k] + 1]; j++) {
+          var t = nbFlat[j];
+          if (cleanBoard[t] !== 0) cols |= 1 << cleanBoard[t];
+          else if (!vis[t]) { vis[t] = 1; q.push(t); }
+        }
+        if (cols & (cols - 1)) for (k = 0; k < q.length; k++) neutral[q[k]] = 1;
+      }
+      // 1) points on the score right now: neutral points between live groups, live captures
+      for (i = 0; i < legal.length; i++) {
+        mv = legal[i];
+        if (mv < 0 || mvDiesImm[mv] || (ownEyeAt(srcBoard, mv, turn) && rootCap[mv] === 0)) continue;
+        if (!(mvCapLive[mv] || neutral[mv])) continue; // not: poking into settled territory
+        var own = mvHopeless[mv] ? staticGainFor(mv, turn, pcCur) : ownGain[mv]; // hopeless moves had theirs zeroed
+        gain = own + mvEnemyDrop[mv];
+        if (own >= 0 && gain > 0 && !mvDiesImm[mv]) work.push({ move: mv, gain: gain });
+      }
+      // 2) groups that can still be captured
+      var done = new Uint8Array(n);
+      for (i = 0; i < n; i++) {
+        var c = srcBoard[i];
+        if (c === 0 || c === turn || done[i]) continue;
+        scanGroupFull(srcBoard, i, c);
+        var stones = Array.prototype.slice.call(grpBuf, 0, grpN);
+        for (k = 0; k < stones.length; k++) done[stones[k]] = 1;
+        var dead = cleanBoard[i] === 0;
+        if (dead ? !neutral[i] : (cleanEyes[i] >= 2 && !outFlags[c])) continue; // already counted as someone's point / alive
+        mv = dead || outFlags[c] ? soloCapture(i, turn, isLegal) : localKill(i, turn, isLegal);
+        if (mv >= 0) work.push({ move: mv, gain: dead ? 1 : 2 * stones.length });
+      }
+      capCount = 0;
+      return work;
+    }
+    // Stones of a player who resigned are never defended: can `turn` alone fill them in?
+    function soloCapture(at, turn, isLegal) {
+      var b = Int8Array.from(srcBoard), c = b[at], first = -1;
+      for (var step = 0; step < n; step++) {
+        var libN = scanGroupFull(b, at, c), libs = Array.prototype.slice.call(dsLibs, 0, libN), moved = false;
+        for (var k = 0; k < libN && !moved; k++) {
+          if (first < 0 && !isLegal[libs[k]]) continue;
+          capCount = 0;
+          if (!applyMove(b, libs[k], turn)) continue;
+          if (first < 0) first = libs[k];
+          moved = true;
+        }
+        if (!moved) return -1;
+        if (b[at] !== c) return first;
+      }
+      return -1;
+    }
+    // Small enclosed group of a player who can still answer: exhaustive local reading,
+    // attacker first, defender may pass.  Only a capture that works against every answer counts.
+    function localKill(at, turn, isLegal) {
+      var c = srcBoard[at], libN = scanGroupFull(srcBoard, at, c), regs = {}, area = [], i, nodes = 0;
+      if (libN > 6) return -1;
+      for (i = 0; i < libN; i++) {
+        var rid = cRegId[dsLibs[i]];
+        if (rid < 0 || cRegSize[rid] > 7) return -1;
+        regs[rid] = 1;
+      }
+      for (i = 0; i < n; i++) if (srcBoard[i] === 0 && regs[cRegId[i]]) area.push(i);
+      if (area.length > 8) return -1;
+      function attack(b, depth, root) {
+        if (depth <= 0) return -1;
+        for (var a = 0; a < area.length; a++) {
+          var m = area[a];
+          if (b[m] !== 0 || (root && !isLegal[m]) || ++nodes > 3000) continue;
+          var nb = Int8Array.from(b);
+          capCount = 0;
+          if (!applyMove(nb, m, turn)) continue;
+          if (nb[at] !== c) return m;
+          if (!escapes(nb, depth - 1)) return m;
+        }
+        return -1;
+      }
+      function escapes(b, depth) {
+        if (attack(b, depth, false) < 0) return true;       // passing already holds
+        var targets = area.slice();                          // the group's points plus stones it may retake
+        for (var a = 0; a < targets.length; a++) {
+          var m = targets[a];
+          if (b[m] !== 0) continue;
+          var nb = Int8Array.from(b);
+          capCount = 0;
+          if (!applyMove(nb, m, c)) continue;
+          if (attack(nb, depth - 1, false) < 0) return true;
+        }
+        return false;
+      }
+      var mv = attack(srcBoard, 9, true);
+      return nodes > 3000 ? -1 : mv;
+    }
+
     function think(state, options) {
+      var res = thinkCore(state, options);
+      if (res.move !== -1 || !workRoot || !workRoot.length) return res;
+      // Take what is left: the search's favourite among the paying moves, then the biggest.
+      var seenN = {}, list = res.rootMoves || [], i, pick = null;
+      for (i = 0; i < list.length; i++) seenN[list[i].move] = list[i].visits;
+      for (i = 0; i < workRoot.length; i++) {
+        var w = workRoot[i], v = seenN[w.move] || 0;
+        if (!pick || w.gain > pick.gain || (w.gain === pick.gain && v > pick.visits)) pick = { move: w.move, gain: w.gain, visits: v };
+      }
+      res.move = pick.move;
+      res.rootMoves = res.bestMoves = [{ move: pick.move, visits: Math.max(1, res.visits), winrate: res.winrate, value: res.winrate }];
+      return res;
+    }
+    var workRoot = null;
+    function seenSrcLen(state) { return state.seen ? (state.seen.length || state.seen.size || 0) : 0; }
+
+    function thinkCore(state, options) {
+      workRoot = null;
       resetStampsIfNeeded();
       options = options || {};
       var start = nowMs();
@@ -3076,12 +3198,14 @@ weights: "////AAD/AP8AAP//AAH//wD/Af8BAAABAAD+/////wACAP7b/gL9AAH/AQAH/QMA/QD0AQ
 
       // First-class pass (v2.1+ gain policy):
       // 1) Pass immediately when nobody's score can move any more (noUsefulRoot && !enemyThreat).
-      // 2) If ALL other active players have ALREADY declared pass (`passEnds`) and
-      //    we are ALREADY strictly winning under exact smart scoring (`baseSc`),
+      // 2) If ALL other active players have ALREADY declared pass (`passEnds`), nothing
+      //    is left to take (`workRoot`) and we are ALREADY strictly winning under exact smart scoring (`baseSc`),
       //    passing right now ends the game and locks in a 100% guaranteed win —
       //    no reason to keep filling or playing out settled/dame moves.
+      // The move cap only stops endless recapturing; normal games finish well before it.
+      if (GAIN_POLICY && opts.finishWork !== false && (seenSrcLen(state) < n * 1.8) && (passes > 0 || stoneCountRoot >= n * 0.35)) workRoot = remainingWork(legal, turn);
       var winningOnPass = false;
-      if (GAIN_POLICY && passEnds) {
+      if (GAIN_POLICY && passEnds && !(workRoot && workRoot.length)) {
         var bestOtherBase = -32768;
         for (var oe = 1; oe <= pc; oe++) {
           if (oe !== turn && !outFlags[oe] && baseSc[oe] > bestOtherBase) bestOtherBase = baseSc[oe];

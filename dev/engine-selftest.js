@@ -601,12 +601,21 @@ section('5b. v2 opening variety / framework / pass & eye endgame');
   check('large own-bordered open area is not settled: keeps playing, does not pass',
     rBig.move >= 0 && bBig[rBig.move] === 0, 'move=' + rBig.move + ' region=' + bigEmpty);
 
-  // opponent settled territory only: the two remaining points are surrounded by
-  // opponent stones and are suicide for us -> pass
+  // opponent settled territory only: two separate one-point eyes, both suicide for us -> pass
   const b3 = new Array(n).fill(2);
-  b3[c] = 0; b3[g.NB[c][0]] = 0;
+  b3[c] = 0; b3[0] = 0;
   const rOpp = eng.think(mk(b3, 1, 0), { maxPlayouts: 300, seed: 11 });
   check('only opponent territory left: passes', rOpp.move === -1, 'move=' + rOpp.move);
+  // ...but one two-point eye is not two eyes: 1 plays, 2 takes, 1 captures everything
+  const b3k = new Array(n).fill(2);
+  b3k[c] = 0; b3k[g.NB[c][0]] = 0;
+  const rKill = eng.think(mk(b3k, 1, 1), { maxPlayouts: 300, seed: 11 });
+  check('a killable group is attacked even when everyone else passed', rKill.move >= 0, 'move=' + rKill.move);
+  // the reported bug: ahead, everyone else passed, half the board still open -> play on
+  const bOpen = new Array(n).fill(0);
+  for (let i = 0; i < n; i++) if (i % 5 === 0) bOpen[i] = i % 10 === 0 ? 1 : 2; else if (i % 7 === 0) bOpen[i] = 1;
+  const rOpen = eng.think(mk(bOpen, 1, 1), { maxPlayouts: 300, seed: 11 });
+  check('never ends an open board just because the others passed', rOpen.move >= 0, 'move=' + rOpen.move);
 
   // opponent just passed in the midgame -> keep playing
   const mid = new Array(n).fill(0);
